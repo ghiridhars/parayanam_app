@@ -54,6 +54,10 @@ class StorageKeys {
   static String dayStatuses(String sessionId) => 
       'day_statuses_$sessionId';
 
+  /// Session-specific readers: 'session_readers_{sessionId}'
+  static String sessionReaders(String sessionId) =>
+      'session_readers_$sessionId';
+
   // === App Settings ===
   static const String appVersion = 'app_version';
   static const String lastSyncTime = 'last_sync_time';

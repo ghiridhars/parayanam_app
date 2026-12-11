@@ -1,5 +1,7 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../core/constants/app_constants.dart';
 import '../models/reading_session.dart';
 import '../models/book.dart';
 import '../models/user_profile.dart';
@@ -13,12 +15,14 @@ class DayPlanningScreen extends StatefulWidget {
   final ReadingSession session;
   final Book book;
   final UserProfile userProfile;
+  final bool isReadOnly;
 
   const DayPlanningScreen({
     super.key,
     required this.session,
     required this.book,
     required this.userProfile,
+    this.isReadOnly = false,
   });
 
   @override
@@ -29,6 +33,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
   final DataService _dataService = DataService();
   final DateFormat _dateFormat = DateFormat('MMM dd, yyyy');
   
+  late ReadingSession _session;
   List<DayStatus> _dayStatuses = [];
   List<DayConfiguration> _dayConfigs = [];
   bool _isLoading = true;
@@ -36,29 +41,51 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
   @override
   void initState() {
     super.initState();
+    _session = widget.session;
     _loadDayStatuses();
   }
 
+  Color _parseColor(String colorCode) {
+    final normalized = colorCode.trim().replaceFirst('#', '');
+    final hex = normalized.length == 6 ? 'FF$normalized' : normalized;
+    final parsed = int.tryParse(hex, radix: 16);
+    return parsed != null ? Color(parsed) : Colors.deepPurple;
+  }
+
   Future<void> _loadDayStatuses() async {
-    final statuses = await _dataService.loadDayStatuses(widget.session.id, widget.book.totalDays);
-    
+    final sessions = await _dataService.getAllReadingSessions();
+    final latestSession = sessions.where((s) => s.id == _session.id).firstOrNull;
+    final statuses = await _dataService.loadDayStatuses(_session.id, widget.book.totalDays);
+    final sessionReaders = await _dataService.loadSessionReaders(_session.id);
+
+    // Ensure readersCount matches persisted session readers
+    final syncedStatuses = statuses.map((status) {
+      final count = sessionReaders.where((r) => r.dayNumber == status.dayNumber).length;
+      return status.readersCount == count ? status : status.copyWith(readersCount: count);
+    }).toList();
+
     // Load session-specific day configurations (not book defaults)
-    final configs = await _dataService.loadSessionDayConfig(widget.session.id)
+    final configs = await _dataService.loadSessionDayConfig(_session.id)
         ?? await _dataService.loadDayConfigurations(widget.book.id, widget.book.totalDays);
-    
+
+    if (!mounted) return;
     setState(() {
-      _dayStatuses = statuses;
+      if (latestSession != null) {
+        _session = latestSession;
+      }
+      _dayStatuses = syncedStatuses;
       _dayConfigs = configs;
       _isLoading = false;
     });
   }
 
   Future<void> _toggleDayStatus(DayStatus dayStatus) async {
+    if (widget.isReadOnly) return;
     if (dayStatus.isDone) {
       // Unmark as done
       final updated = dayStatus.copyWith(isDone: false);
-      await _dataService.saveDayStatuses(widget.session.id, _updateStatus(updated));
-      _loadDayStatuses();
+      await _dataService.saveDayStatuses(_session.id, _updateStatus(updated));
+      await _loadDayStatuses();
     } else {
       // Mark as done with confirmation
       final confirmed = await showDialog<bool>(
@@ -85,9 +112,9 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
 
       if (confirmed == true) {
         final updated = dayStatus.copyWith(isDone: true);
-        await _dataService.saveDayStatuses(widget.session.id, _updateStatus(updated));
-        _loadDayStatuses();
-        
+        await _dataService.saveDayStatuses(_session.id, _updateStatus(updated));
+        await _loadDayStatuses();
+
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -110,7 +137,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
         builder: (context) => CreateSessionScreen(
           userProfile: widget.userProfile,
           selectedBook: widget.book,
-          editSession: widget.session,
+          editSession: _session,
         ),
       ),
     );
@@ -128,13 +155,15 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
       );
     }
 
+    final sessionColor = _parseColor(_session.colorCode);
+
     return Scaffold(
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              widget.session.name,
+              _session.name,
               style: const TextStyle(fontSize: 18),
             ),
             Text(
@@ -145,11 +174,12 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
         ),
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
         actions: [
-          IconButton(
-            icon: const Icon(Icons.edit),
-            onPressed: _editSession,
-            tooltip: 'Edit Session',
-          ),
+          if (!widget.isReadOnly)
+            IconButton(
+              icon: const Icon(Icons.edit),
+              onPressed: _editSession,
+              tooltip: 'Edit Session',
+            ),
         ],
       ),
       body: Container(
@@ -169,10 +199,10 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
             width: double.infinity,
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: Color(int.parse(widget.session.colorCode.replaceFirst('#', '0xFF'))).withAlpha(51),
+              color: sessionColor.withAlpha(51),
               border: Border(
                 bottom: BorderSide(
-                  color: Color(int.parse(widget.session.colorCode.replaceFirst('#', '0xFF'))),
+                  color: sessionColor,
                   width: 3,
                 ),
               ),
@@ -188,19 +218,23 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
                       color: Colors.grey.shade700,
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      '${_dateFormat.format(widget.session.startDate)} - ${_dateFormat.format(widget.session.endDate)}',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.grey.shade700,
-                        fontWeight: FontWeight.w500,
+                    Expanded(
+                      child: Text(
+                        '${_dateFormat.format(_session.startDate)} - ${_dateFormat.format(_session.endDate)}',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Colors.grey.shade700,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Select a day to assign readers',
+                  widget.isReadOnly
+                      ? 'Completed session (read-only) — select a day to view readers'
+                      : 'Select a day to assign readers',
                   style: TextStyle(
                     fontSize: 12,
                     color: Colors.grey.shade600,
@@ -217,7 +251,13 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
               itemCount: _dayStatuses.length,
               itemBuilder: (context, index) {
                 final dayStatus = _dayStatuses[index];
-                final dayConfig = _dayConfigs[index];
+                final dayConfig = index < _dayConfigs.length
+                    ? _dayConfigs[index]
+                    : DayConfiguration(
+                        dayNumber: dayStatus.dayNumber,
+                        maxLines: AppConstants.defaultMaxLinesPerDay,
+                      );
+                final dayReadOnly = widget.isReadOnly || dayStatus.isDone;
                 
                 return Card(
                   margin: const EdgeInsets.only(bottom: 12),
@@ -232,104 +272,149 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
                         left: BorderSide(
                           color: dayStatus.isDone 
                               ? Colors.green 
-                              : Color(int.parse(widget.session.colorCode.replaceFirst('#', '0xFF'))),
+                              : sessionColor,
                           width: 4,
                         ),
                       ),
                     ),
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.all(16),
-                      leading: Container(
-                        width: 60,
-                        height: 60,
-                        decoration: BoxDecoration(
-                          color: dayStatus.isDone 
-                              ? Colors.green 
-                              : Color(int.parse(widget.session.colorCode.replaceFirst('#', '0xFF'))).withAlpha(51),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                    child: InkWell(
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => ReaderAssignmentScreen(
+                              book: widget.book,
+                              userProfile: widget.userProfile,
+                              session: _session,
+                              selectedDay: dayStatus.dayNumber,
+                              isReadOnly: dayReadOnly,
+                            ),
+                          ),
+                        ).then((_) => _loadDayStatuses());
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Row(
                           children: [
-                            if (dayStatus.isDone)
-                              const Icon(Icons.check_circle, color: Colors.white, size: 24)
-                            else
-                              const Text(
-                                'Day',
-                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
+                            Container(
+                              constraints: const BoxConstraints(
+                                minWidth: 56,
+                                minHeight: 56,
                               ),
-                            Text(
-                              '${dayStatus.dayNumber}',
-                              style: TextStyle(
-                                fontSize: dayStatus.isDone ? 16 : 20,
-                                fontWeight: FontWeight.bold,
-                                color: dayStatus.isDone ? Colors.white : null,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: dayStatus.isDone
+                                    ? Colors.green
+                                    : sessionColor.withAlpha(51),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (dayStatus.isDone)
+                                    const Icon(
+                                      Icons.check_circle,
+                                      color: Colors.white,
+                                      size: 22,
+                                    )
+                                  else
+                                    const Text(
+                                      'Day',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  Text(
+                                    '${dayStatus.dayNumber}',
+                                    style: TextStyle(
+                                      fontSize: dayStatus.isDone ? 16 : 20,
+                                      fontWeight: FontWeight.bold,
+                                      color: dayStatus.isDone ? Colors.white : null,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                      title: Text(
-                        'Day ${dayStatus.dayNumber}',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
-                          color: dayStatus.isDone ? Colors.green.shade900 : null,
-                        ),
-                      ),
-                      subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const SizedBox(height: 8),
-                          Text('Limits: ${dayConfig.maxLines} lines, ${dayConfig.maxParagraphs} paragraphs'),
-                          if (dayStatus.isDone) ...[
-                            const SizedBox(height: 4),
-                            Row(
-                              children: [
-                                Icon(Icons.check_circle, size: 16, color: Colors.green.shade700),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'Completed',
-                                  style: TextStyle(
-                                    color: Colors.green.shade700,
-                                    fontWeight: FontWeight.bold,
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Day ${dayStatus.dayNumber}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 18,
+                                      color: dayStatus.isDone
+                                          ? Colors.green.shade900
+                                          : null,
+                                    ),
                                   ),
-                                ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'Limits: ${dayConfig.maxLines} lines, ${dayConfig.maxParagraphs} ¶, ${dayConfig.maxChapters} ch',
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '${dayStatus.readersCount} reader${dayStatus.readersCount == 1 ? '' : 's'} assigned',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.grey.shade700,
+                                    ),
+                                  ),
+                                  if (dayStatus.isDone) ...[
+                                    const SizedBox(height: 4),
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          Icons.check_circle,
+                                          size: 16,
+                                          color: Colors.green.shade700,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Expanded(
+                                          child: Text(
+                                            'Completed',
+                                            style: TextStyle(
+                                              color: Colors.green.shade700,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (!widget.isReadOnly)
+                                  IconButton(
+                                    icon: Icon(
+                                      dayStatus.isDone ? Icons.undo : Icons.check,
+                                      color: dayStatus.isDone
+                                          ? Colors.orange
+                                          : Colors.green,
+                                    ),
+                                    onPressed: () => _toggleDayStatus(dayStatus),
+                                    tooltip: dayStatus.isDone
+                                        ? 'Unmark as done'
+                                        : 'Mark as done',
+                                  ),
+                                const Icon(Icons.arrow_forward_ios, size: 18),
                               ],
                             ),
                           ],
-                        ],
+                        ),
                       ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            icon: Icon(
-                              dayStatus.isDone ? Icons.undo : Icons.check,
-                              color: dayStatus.isDone ? Colors.orange : Colors.green,
-                            ),
-                            onPressed: () => _toggleDayStatus(dayStatus),
-                            tooltip: dayStatus.isDone ? 'Unmark as done' : 'Mark as done',
-                          ),
-                          const SizedBox(width: 8),
-                          const Icon(Icons.arrow_forward_ios),
-                        ],
-                      ),
-                      onTap: dayStatus.isDone
-                          ? null
-                          : () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => ReaderAssignmentScreen(
-                                    book: widget.book,
-                                    userProfile: widget.userProfile,
-                                    session: widget.session,
-                                    selectedDay: dayStatus.dayNumber,
-                                  ),
-                                ),
-                              ).then((_) => _loadDayStatuses());
-                            },
                     ),
                   ),
                 );

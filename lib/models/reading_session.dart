@@ -21,19 +21,66 @@ class ReadingSession {
     required this.colorCode,
   });
 
-  bool isActive() {
-    final now = DateTime.now();
-    return now.isAfter(startDate) && now.isBefore(endDate.add(const Duration(days: 1)));
+  static DateTime _dateOnlyUtc(DateTime date) =>
+      DateTime.utc(date.year, date.month, date.day);
+
+  /// Calendar start date normalized to UTC midnight for timezone-safe comparisons.
+  DateTime get startDay => _dateOnlyUtc(startDate);
+
+  /// Calendar end date normalized to UTC midnight for timezone-safe comparisons.
+  DateTime get endDay => _dateOnlyUtc(endDate);
+
+  /// Total inclusive calendar days covered by this session.
+  int get totalDays => endDay.difference(startDay).inDays + 1;
+
+  bool isActive([DateTime? referenceDate]) {
+    final today = _dateOnlyUtc(referenceDate ?? DateTime.now());
+    return !today.isBefore(startDay) && !today.isAfter(endDay);
   }
 
-  bool isUpcoming() {
-    final now = DateTime.now();
-    return now.isBefore(startDate);
+  bool isUpcoming([DateTime? referenceDate]) {
+    final today = _dateOnlyUtc(referenceDate ?? DateTime.now());
+    return today.isBefore(startDay);
   }
 
-  bool isCompleted() {
-    final now = DateTime.now();
-    return now.isAfter(endDate.add(const Duration(days: 1)));
+  bool isCompleted([DateTime? referenceDate]) {
+    final today = _dateOnlyUtc(referenceDate ?? DateTime.now());
+    return today.isAfter(endDay);
+  }
+
+  /// Returns true if [day] falls inclusively on any calendar date of this session.
+  bool coversDay(DateTime day) {
+    final target = _dateOnlyUtc(day);
+    return !target.isBefore(startDay) && !target.isAfter(endDay);
+  }
+
+  /// Returns true if this session overlaps the inclusive calendar range [rangeStart, rangeEnd].
+  bool overlapsRange(DateTime rangeStart, DateTime rangeEnd) {
+    final start = _dateOnlyUtc(rangeStart);
+    final end = _dateOnlyUtc(rangeEnd);
+    return !startDay.isAfter(end) && !endDay.isBefore(start);
+  }
+
+  ReadingSession copyWith({
+    String? id,
+    String? name,
+    String? bookId,
+    DateTime? startDate,
+    DateTime? endDate,
+    String? userProfileId,
+    List<String>? readerIds,
+    String? colorCode,
+  }) {
+    return ReadingSession(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      bookId: bookId ?? this.bookId,
+      startDate: startDate ?? this.startDate,
+      endDate: endDate ?? this.endDate,
+      userProfileId: userProfileId ?? this.userProfileId,
+      readerIds: readerIds ?? List<String>.from(this.readerIds),
+      colorCode: colorCode ?? this.colorCode,
+    );
   }
 
   Map<String, dynamic> toJson() {

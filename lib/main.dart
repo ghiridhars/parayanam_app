@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'screens/login_screen.dart';
 import 'screens/book_selection_screen.dart';
@@ -63,6 +64,7 @@ class _DemoModeInitializerState extends State<_DemoModeInitializer> {
 
   Future<void> _loadDemoProfile() async {
     final profile = await _dataService.getCurrentUserProfile();
+    if (!mounted) return;
     setState(() {
       _demoProfile = profile;
       _isLoading = false;

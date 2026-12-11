@@ -1,4 +1,7 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../core/constants/app_constants.dart';
+import '../core/errors/exceptions.dart';
 import '../services/data_service.dart';
 import 'book_selection_screen.dart';
 
@@ -37,46 +40,67 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     setState(() => _isLoading = true);
 
-    final success = await _dataService.registerUser(
-      _nameController.text.trim(),
-      _emailController.text.trim().toLowerCase(),
-      _passwordController.text,
-    );
-
-    setState(() => _isLoading = false);
-
-    if (!mounted) return;
-
-    if (success) {
-      // Auto-login after registration
-      final user = await _dataService.loginUser(
-        _emailController.text.trim().toLowerCase(),
+    try {
+      final email = _emailController.text.trim().toLowerCase();
+      final success = await _dataService.registerUser(
+        _nameController.text.trim(),
+        email,
         _passwordController.text,
       );
 
-      if (user != null && mounted) {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (context) => BookSelectionScreen(userProfile: user),
-          ),
+      if (!mounted) return;
+
+      if (success) {
+        // Auto-login after registration
+        final user = await _dataService.loginUser(
+          email,
+          _passwordController.text,
         );
-        
+
+        if (user != null && mounted) {
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (context) => BookSelectionScreen(userProfile: user),
+            ),
+          );
+
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Welcome, ${user.name}!'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+      } else {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Welcome, ${user.name}!'),
-            backgroundColor: Colors.green,
+          const SnackBar(
+            content: Text('This email is already registered. Please login instead.'),
+            backgroundColor: Colors.red,
+            duration: Duration(seconds: 4),
           ),
         );
       }
-    } else {
+    } on AppException catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('This email is already registered. Please login instead.'),
+        SnackBar(
+          content: Text(e.message),
           backgroundColor: Colors.red,
-          duration: Duration(seconds: 4),
         ),
       );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Registration failed: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -175,7 +199,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             if (value == null || value.trim().isEmpty) {
                               return 'Please enter your email';
                             }
-                            final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+                            final emailRegex = RegExp(AppConstants.emailPattern);
                             if (!emailRegex.hasMatch(value.trim())) {
                               return 'Please enter a valid email';
                             }
@@ -203,8 +227,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             if (value == null || value.isEmpty) {
                               return 'Please enter a password';
                             }
-                            if (value.length < 6) {
-                              return 'Password must be at least 6 characters';
+                            if (value.length < AppConstants.minPasswordLength) {
+                              return 'Password must be at least ${AppConstants.minPasswordLength} characters';
                             }
                             return null;
                           },
@@ -259,8 +283,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 ),
                         ),
                         const SizedBox(height: 16),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             const Text('Already have an account? '),
                             TextButton(

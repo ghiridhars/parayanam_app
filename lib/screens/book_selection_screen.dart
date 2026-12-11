@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import '../models/book.dart';
 import '../models/user_profile.dart';
@@ -36,7 +37,9 @@ class BookSelectionScreen extends StatelessWidget {
               icon: CircleAvatar(
                 backgroundColor: Colors.white,
                 child: Text(
-                  userProfile.name[0].toUpperCase(),
+                  userProfile.name.trim().isNotEmpty
+                      ? userProfile.name.trim()[0].toUpperCase()
+                      : '?',
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.primary,
                     fontWeight: FontWeight.bold,

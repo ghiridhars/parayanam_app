@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:bcrypt/bcrypt.dart';
 import '../models/reader_category.dart';
 import '../models/reader.dart';
 import '../models/user_profile.dart';
@@ -8,100 +7,31 @@ import '../models/day_configuration.dart';
 import '../models/reading_session.dart';
 import '../models/day_status.dart';
 import '../core/constants/storage_keys.dart';
-import '../core/constants/app_constants.dart';
 import '../core/utils/app_logger.dart';
 import '../core/errors/exceptions.dart';
+import 'repositories/auth_service.dart';
 
 class DataService {
-  // Hash password using BCrypt with salt
-  String _hashPassword(String password) {
-    try {
-      AppLogger.debug('Hashing password with bcrypt');
-      return BCrypt.hashpw(password, BCrypt.gensalt(logRounds: AppConstants.bcryptWorkFactor));
-    } catch (e, stackTrace) {
-      AppLogger.error('Failed to hash password', e, stackTrace);
-      throw StorageException('Failed to secure password', originalError: e);
-    }
-  }
+  final AuthService _authService = AuthService();
 
-  // Verify password against hash
-  bool _verifyPassword(String password, String hashedPassword) {
-    try {
-      return BCrypt.checkpw(password, hashedPassword);
-    } catch (e, stackTrace) {
-      AppLogger.error('Failed to verify password', e, stackTrace);
-      return false;
-    }
-  }
-
-  // User Authentication Methods
+  // User Authentication Methods (delegated to AuthService)
   Future<bool> registerUser(String name, String email, String password) async {
     try {
-      AppLogger.info('Attempting to register user', email);
-      
-      // Validate input
-      if (name.trim().isEmpty) {
-        throw ValidationException('Name cannot be empty');
-      }
-      if (email.trim().isEmpty) {
-        throw ValidationException('Email cannot be empty');
-      }
-      if (password.length < AppConstants.minPasswordLength) {
-        throw ValidationException(
-          'Password must be at least ${AppConstants.minPasswordLength} characters'
-        );
-      }
-      
-      final prefs = await SharedPreferences.getInstance();
-      final userKey = StorageKeys.userProfile(email);
-      
-      // Check if user already exists
-      if (prefs.containsKey(userKey)) {
-        AppLogger.warning('Registration failed: user already exists', email);
-        return false; // User already exists
-      }
-      
-      final user = UserProfile(
-        email: email,
-        name: name,
-        passwordHash: _hashPassword(password),
-        createdAt: DateTime.now(),
-      );
-      
-      await prefs.setString(userKey, jsonEncode(user.toJson()));
-      AppLogger.info('User registered successfully', email);
+      await _authService.registerUser(email, name, password);
       return true;
-    } catch (e, stackTrace) {
-      AppLogger.error('Failed to register user', e, stackTrace);
-      rethrow;
+    } on AuthenticationException {
+      return false; // User already exists
     }
   }
 
   Future<UserProfile?> loginUser(String email, String password) async {
     try {
-      AppLogger.info('Attempting to login user', email);
-      
+      final user = await _authService.loginUser(email, password);
       final prefs = await SharedPreferences.getInstance();
-      final userKey = StorageKeys.userProfile(email);
-      final userString = prefs.getString(userKey);
-      
-      if (userString == null) {
-        AppLogger.warning('Login failed: user not found', email);
-        return null; // User not found
-      }
-      
-      final user = UserProfile.fromJson(jsonDecode(userString));
-      
-      // Verify password
-      if (_verifyPassword(password, user.passwordHash)) {
-        // Set current user
-        await prefs.setString(StorageKeys.currentUserEmail, email);
-        AppLogger.info('User logged in successfully', email);
-        return user;
-      }
-      
-      AppLogger.warning('Login failed: invalid password', email);
-      return null; // Invalid password
+      await prefs.setString(StorageKeys.currentUserEmail, user.email);
+      return user;
+    } on AppException {
+      return null;
     } catch (e, stackTrace) {
       AppLogger.error('Failed to login user', e, stackTrace);
       return null;
@@ -318,29 +248,75 @@ class DataService {
     await setCurrentChapter(reader.bookId, reader.endChapter + 1);
   }
 
+  /// Recalculates contiguous line, paragraph, and chapter positions across days
+  /// while preserving relative reader order within each day.
+  static List<Reader> recalculateReaderPositions(List<Reader> readers) {
+    if (readers.isEmpty) return [];
+
+    // Group stably by dayNumber ascending
+    final indexed = readers.asMap().entries.toList()
+      ..sort((a, b) {
+        final dayCmp = a.value.dayNumber.compareTo(b.value.dayNumber);
+        return dayCmp != 0 ? dayCmp : a.key.compareTo(b.key);
+      });
+
+    int nextLine = 1;
+    int nextParagraph = 1;
+    int nextChapter = 1;
+    final updated = <Reader>[];
+
+    for (final entry in indexed) {
+      final r = entry.value;
+      final lineCount = r.totalLines;
+      final paragraphCount = r.totalParagraphs;
+      final chapterCount = r.totalChapters;
+
+      final startLine = nextLine;
+      final endLine = lineCount > 0 ? startLine + lineCount - 1 : startLine - 1;
+      final startParagraph = nextParagraph;
+      final endParagraph =
+          paragraphCount > 0 ? startParagraph + paragraphCount - 1 : startParagraph - 1;
+      final startChapter = nextChapter;
+      final endChapter =
+          chapterCount > 0 ? startChapter + chapterCount - 1 : startChapter - 1;
+
+      updated.add(r.copyWith(
+        startLine: startLine,
+        endLine: endLine,
+        startParagraph: startParagraph,
+        endParagraph: endParagraph,
+        startChapter: startChapter,
+        endChapter: endChapter,
+      ));
+
+      nextLine = endLine + 1;
+      nextParagraph = endParagraph + 1;
+      nextChapter = endChapter + 1;
+    }
+
+    return updated;
+  }
+
   // Delete a specific reader and recalculate positions
   Future<void> deleteReader(String bookId, String readerId) async {
     final readers = await loadReaders(bookId);
     final readerIndex = readers.indexWhere((r) => r.id == readerId);
-    
+
     if (readerIndex == -1) {
       return; // Reader not found
     }
 
-    // Remove the reader
     readers.removeAt(readerIndex);
-    
-    // Recalculate positions for all readers after the deleted one
-    // This ensures continuity in line and paragraph numbering
-    await saveReaders(bookId, readers);
-    
-    // Update current line and paragraph to the last reader's end + 1
-    if (readers.isEmpty) {
+    final recalculated = recalculateReaderPositions(readers);
+    await saveReaders(bookId, recalculated);
+
+    // Update current line, paragraph, and chapter to the last reader's end + 1
+    if (recalculated.isEmpty) {
       await setCurrentLine(bookId, 1);
       await setCurrentParagraph(bookId, 1);
       await setCurrentChapter(bookId, 1);
     } else {
-      final lastReader = readers.last;
+      final lastReader = recalculated.last;
       await setCurrentLine(bookId, lastReader.endLine + 1);
       await setCurrentParagraph(bookId, lastReader.endParagraph + 1);
       await setCurrentChapter(bookId, lastReader.endChapter + 1);
@@ -359,6 +335,103 @@ class DataService {
     } catch (e, stackTrace) {
       AppLogger.error('Failed to clear readers', e, stackTrace);
       throw StorageException('Failed to clear readers', originalError: e);
+    }
+  }
+
+  // Session-Scoped Reader Methods
+  Future<List<Reader>> loadSessionReaders(String sessionId) async {
+    try {
+      AppLogger.data('Loading', 'session readers', sessionId);
+      final prefs = await SharedPreferences.getInstance();
+      final readersString = prefs.getString(StorageKeys.sessionReaders(sessionId));
+
+      if (readersString == null) {
+        return [];
+      }
+
+      final List<dynamic> readersJson = jsonDecode(readersString);
+      return readersJson.map((r) => Reader.fromJson(r)).toList();
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to load session readers', e, stackTrace);
+      return [];
+    }
+  }
+
+  Future<void> saveSessionReaders(String sessionId, List<Reader> readers) async {
+    try {
+      AppLogger.data('Saving', 'session readers', '$sessionId (${readers.length})');
+      final prefs = await SharedPreferences.getInstance();
+      final readersJson = readers.map((r) => r.toJson()).toList();
+      await prefs.setString(
+        StorageKeys.sessionReaders(sessionId),
+        jsonEncode(readersJson),
+      );
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to save session readers', e, stackTrace);
+      throw StorageException('Failed to save session readers', originalError: e);
+    }
+  }
+
+  Future<ReadingSession> _syncSessionReaderMetadata(
+    ReadingSession session,
+    List<Reader> readers,
+    int totalDays,
+  ) async {
+    final updatedSession = session.copyWith(
+      readerIds: readers.map((r) => r.id).toList(),
+    );
+    await saveReadingSession(updatedSession);
+
+    final statuses = await loadDayStatuses(session.id, totalDays);
+    final updatedStatuses = statuses.map((status) {
+      final count = readers.where((r) => r.dayNumber == status.dayNumber).length;
+      return status.copyWith(readersCount: count);
+    }).toList();
+    await saveDayStatuses(session.id, updatedStatuses);
+
+    return updatedSession;
+  }
+
+  Future<ReadingSession> addReaderToSession(
+    ReadingSession session,
+    Reader reader, {
+    required int totalDays,
+  }) async {
+    final readers = await loadSessionReaders(session.id);
+    readers.add(reader.copyWith(sessionId: session.id));
+    await saveSessionReaders(session.id, readers);
+    return _syncSessionReaderMetadata(session, readers, totalDays);
+  }
+
+  Future<ReadingSession> deleteReaderFromSession(
+    ReadingSession session,
+    String readerId, {
+    required int totalDays,
+  }) async {
+    final readers = await loadSessionReaders(session.id);
+    final readerIndex = readers.indexWhere((r) => r.id == readerId);
+    if (readerIndex == -1) {
+      return session;
+    }
+
+    readers.removeAt(readerIndex);
+    final recalculated = recalculateReaderPositions(readers);
+    await saveSessionReaders(session.id, recalculated);
+    return _syncSessionReaderMetadata(session, recalculated, totalDays);
+  }
+
+  Future<ReadingSession> clearSessionReaders(
+    ReadingSession session, {
+    required int totalDays,
+  }) async {
+    try {
+      AppLogger.data('Clearing', 'session readers', session.id);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(StorageKeys.sessionReaders(session.id));
+      return await _syncSessionReaderMetadata(session, const [], totalDays);
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to clear session readers', e, stackTrace);
+      throw StorageException('Failed to clear session readers', originalError: e);
     }
   }
 
@@ -419,26 +492,26 @@ class DataService {
   // Get total lines used for a specific day
   Future<int> getTotalLinesForDay(String bookId, int dayNumber) async {
     final readers = await loadReaders(bookId);
-    // Filter readers for the specific day and sum their lines
-    // For now, we'll track this by checking if reader was added on that day
-    // You might want to add a dayNumber field to the Reader model
     int totalLines = 0;
-    for (var reader in readers) {
-      // This is a simplified version - you may want to add day tracking to readers
+    for (final reader in readers.where((r) => r.dayNumber == dayNumber)) {
       totalLines += reader.totalLines;
     }
     return totalLines;
   }
 
   // Check if can add more readers for current day
-  Future<bool> canAddReaderForDay(String bookId, int dayNumber, int linesToAdd) async {
-    final dayConfigs = await loadDayConfigurations(bookId, 7);
-    if (dayNumber > dayConfigs.length) return false;
-    
+  Future<bool> canAddReaderForDay(
+    String bookId,
+    int dayNumber,
+    int linesToAdd, {
+    int totalDays = 7,
+  }) async {
+    final dayConfigs = await loadDayConfigurations(bookId, totalDays);
+    if (dayNumber < 1 || dayNumber > dayConfigs.length) return false;
+
     final dayConfig = dayConfigs[dayNumber - 1];
-    final currentLine = await getCurrentLine(bookId);
-    final totalLinesForDay = currentLine - 1; // Lines used so far today
-    
+    final totalLinesForDay = await getTotalLinesForDay(bookId, dayNumber);
+
     return (totalLinesForDay + linesToAdd) <= dayConfig.maxLines;
   }
 
@@ -608,17 +681,29 @@ class DataService {
   Future<void> deleteReadingSession(String sessionId) async {
     try {
       AppLogger.data('Deleting', 'reading session', sessionId);
-      final sessions = await getAllReadingSessions();
+      final sessions = await _getAllSessionsGlobal();
+      final deletedSession = sessions.where((s) => s.id == sessionId).toList();
       sessions.removeWhere((s) => s.id == sessionId);
-      
+
       final prefs = await SharedPreferences.getInstance();
       final sessionsJson = sessions.map((s) => s.toJson()).toList();
       await prefs.setString(StorageKeys.sessions, jsonEncode(sessionsJson));
-      
+
       // Clean up session-specific data
       await prefs.remove(StorageKeys.sessionCategories(sessionId));
       await prefs.remove(StorageKeys.sessionDayConfig(sessionId));
       await prefs.remove(StorageKeys.dayStatuses(sessionId));
+      await prefs.remove(StorageKeys.sessionReaders(sessionId));
+
+      for (final removed in deletedSession) {
+        final activeKey = StorageKeys.activeSession(
+          removed.bookId,
+          removed.userProfileId,
+        );
+        if (prefs.getString(activeKey) == sessionId) {
+          await prefs.remove(activeKey);
+        }
+      }
     } catch (e, stackTrace) {
       AppLogger.error('Failed to delete reading session', e, stackTrace);
       throw StorageException('Failed to delete reading session', originalError: e);

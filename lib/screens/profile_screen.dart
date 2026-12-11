@@ -1,6 +1,8 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import '../core/constants/app_config.dart';
 import '../models/user_profile.dart';
 import '../models/book.dart';
 import '../models/reader_category.dart';
@@ -27,6 +29,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final DateFormat _dateFormat = DateFormat('MMM dd, yyyy');
   final Map<String, List<ReaderCategory>> _bookCategories = {};
   final Map<String, List<DayConfiguration>> _bookDayConfigs = {};
+  final Map<String, TextEditingController> _dayLineControllers = {};
+  final Map<String, TextEditingController> _dayParagraphControllers = {};
+  final Map<String, TextEditingController> _dayChapterControllers = {};
+  final Map<String, TextEditingController> _catLineControllers = {};
+  final Map<String, TextEditingController> _catParagraphControllers = {};
+  final Map<String, TextEditingController> _catChapterControllers = {};
   bool _isLoading = true;
 
   @override
@@ -35,44 +43,161 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _loadAllCategories();
   }
 
+  String _dayKey(String bookId, int dayNumber) => '${bookId}_$dayNumber';
+  String _catKey(String bookId, String categoryId) => '${bookId}_$categoryId';
+
+  void _disposeControllers() {
+    for (final c in _dayLineControllers.values) {
+      c.dispose();
+    }
+    for (final c in _dayParagraphControllers.values) {
+      c.dispose();
+    }
+    for (final c in _dayChapterControllers.values) {
+      c.dispose();
+    }
+    for (final c in _catLineControllers.values) {
+      c.dispose();
+    }
+    for (final c in _catParagraphControllers.values) {
+      c.dispose();
+    }
+    for (final c in _catChapterControllers.values) {
+      c.dispose();
+    }
+    _dayLineControllers.clear();
+    _dayParagraphControllers.clear();
+    _dayChapterControllers.clear();
+    _catLineControllers.clear();
+    _catParagraphControllers.clear();
+    _catChapterControllers.clear();
+  }
+
+  @override
+  void dispose() {
+    _disposeControllers();
+    super.dispose();
+  }
+
   Future<void> _loadAllCategories() async {
+    final loadedCategories = <String, List<ReaderCategory>>{};
+    final loadedDayConfigs = <String, List<DayConfiguration>>{};
+
     for (var book in Book.availableBooks) {
       final categories = await _dataService.loadCategories(book.id);
       final dayConfigs = await _dataService.loadDayConfigurations(book.id, book.totalDays);
-      _bookCategories[book.id] = categories;
-      _bookDayConfigs[book.id] = dayConfigs;
+      loadedCategories[book.id] = categories;
+      loadedDayConfigs[book.id] = dayConfigs;
     }
+
+    if (!mounted) return;
+    _disposeControllers();
+
+    for (final entry in loadedDayConfigs.entries) {
+      final bookId = entry.key;
+      for (final dayConfig in entry.value) {
+        final key = _dayKey(bookId, dayConfig.dayNumber);
+        _dayLineControllers[key] =
+            TextEditingController(text: dayConfig.maxLines.toString());
+        _dayParagraphControllers[key] =
+            TextEditingController(text: dayConfig.maxParagraphs.toString());
+        _dayChapterControllers[key] =
+            TextEditingController(text: dayConfig.maxChapters.toString());
+      }
+    }
+
+    for (final entry in loadedCategories.entries) {
+      final bookId = entry.key;
+      for (final category in entry.value) {
+        final key = _catKey(bookId, category.id);
+        _catLineControllers[key] =
+            TextEditingController(text: category.lineCount.toString());
+        _catParagraphControllers[key] =
+            TextEditingController(text: category.paragraphCount.toString());
+        _catChapterControllers[key] =
+            TextEditingController(text: category.chapterCount.toString());
+      }
+    }
+
     setState(() {
+      _bookCategories
+        ..clear()
+        ..addAll(loadedCategories);
+      _bookDayConfigs
+        ..clear()
+        ..addAll(loadedDayConfigs);
       _isLoading = false;
     });
   }
 
   Future<void> _saveCategories(String bookId) async {
     final categories = _bookCategories[bookId];
-    if (categories != null) {
-      await _dataService.saveCategories(bookId, categories);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Category settings saved'),
-          backgroundColor: Colors.green,
-        ),
-      );
+    if (categories == null) return;
+
+    for (final category in categories) {
+      final key = _catKey(bookId, category.id);
+      final lines = int.tryParse(_catLineControllers[key]?.text ?? '');
+      final paragraphs = int.tryParse(_catParagraphControllers[key]?.text ?? '');
+      final chapters = int.tryParse(_catChapterControllers[key]?.text ?? '');
+      if (lines == null || lines < 1 ||
+          paragraphs == null || paragraphs < 1 ||
+          chapters == null || chapters < 1) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Category ${category.id} values must be at least 1'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+      category.lineCount = lines;
+      category.paragraphCount = paragraphs;
+      category.chapterCount = chapters;
     }
+
+    await _dataService.saveCategories(bookId, categories);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Category settings saved'),
+        backgroundColor: Colors.green,
+      ),
+    );
   }
 
   Future<void> _saveDayConfigurations(String bookId) async {
     final dayConfigs = _bookDayConfigs[bookId];
-    if (dayConfigs != null) {
-      await _dataService.saveDayConfigurations(bookId, dayConfigs);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Day configuration saved'),
-          backgroundColor: Colors.green,
-        ),
-      );
+    if (dayConfigs == null) return;
+
+    for (final dayConfig in dayConfigs) {
+      final key = _dayKey(bookId, dayConfig.dayNumber);
+      final maxLines = int.tryParse(_dayLineControllers[key]?.text ?? '');
+      final maxParagraphs = int.tryParse(_dayParagraphControllers[key]?.text ?? '');
+      final maxChapters = int.tryParse(_dayChapterControllers[key]?.text ?? '');
+      if (maxLines == null || maxLines < 1 ||
+          maxParagraphs == null || maxParagraphs < 1 ||
+          maxChapters == null || maxChapters < 1) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Day ${dayConfig.dayNumber} limits must be at least 1'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+      dayConfig.maxLines = maxLines;
+      dayConfig.maxParagraphs = maxParagraphs;
+      dayConfig.maxChapters = maxChapters;
     }
+
+    await _dataService.saveDayConfigurations(bookId, dayConfigs);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Day configuration saved'),
+        backgroundColor: Colors.green,
+      ),
+    );
   }
 
   Future<void> _logout() async {
@@ -141,7 +266,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     radius: 50,
                     backgroundColor: Colors.white,
                     child: Text(
-                      widget.userProfile.name[0].toUpperCase(),
+                      widget.userProfile.name.trim().isNotEmpty
+                          ? widget.userProfile.name.trim()[0].toUpperCase()
+                          : '?',
                       style: TextStyle(
                         fontSize: 40,
                         fontWeight: FontWeight.bold,
@@ -207,22 +334,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
 
-            // Logout Button
-            Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: OutlinedButton.icon(
-                onPressed: _logout,
-                icon: const Icon(Icons.logout, color: Colors.red),
-                label: const Text(
-                  'Logout',
-                  style: TextStyle(color: Colors.red),
-                ),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  side: const BorderSide(color: Colors.red),
+            // Logout Button (hidden in demo mode where auth is disabled)
+            if (!AppConfig.isDemoMode)
+              Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: OutlinedButton.icon(
+                  onPressed: _logout,
+                  icon: const Icon(Icons.logout, color: Colors.red),
+                  label: const Text(
+                    'Logout',
+                    style: TextStyle(color: Colors.red),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    side: const BorderSide(color: Colors.red),
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ),
@@ -247,7 +375,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
         ),
-        title: Row(
+        title: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
           children: [
             Text(
               book.displayName,
@@ -257,8 +388,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 color: book.isActive ? Colors.black : Colors.grey,
               ),
             ),
-            if (!book.isActive) ...[
-              const SizedBox(width: 8),
+            if (!book.isActive)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
@@ -273,7 +403,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
               ),
-            ],
           ],
         ),
         subtitle: Text(
@@ -366,18 +495,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _buildDayConfigInput(String bookId, DayConfiguration dayConfig) {
+    final key = _dayKey(bookId, dayConfig.dayNumber);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Row(
         children: [
           Container(
-            width: 60,
-            height: 60,
+            constraints: const BoxConstraints(
+              minWidth: 56,
+              minHeight: 56,
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.primary.withAlpha(25),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(
@@ -401,14 +535,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const SizedBox(width: 12),
           Expanded(
             child: TextField(
-              controller: TextEditingController(
-                text: dayConfig.maxLines.toString(),
-              ),
-              decoration: InputDecoration(
+              controller: _dayLineControllers[key],
+              decoration: const InputDecoration(
                 labelText: 'Max Lines',
-                border: const OutlineInputBorder(),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                suffixIcon: const Icon(Icons.numbers),
+                border: OutlineInputBorder(),
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                suffixIcon: Icon(Icons.numbers),
               ),
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -420,14 +552,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const SizedBox(width: 12),
           Expanded(
             child: TextField(
-              controller: TextEditingController(
-                text: dayConfig.maxParagraphs.toString(),
-              ),
-              decoration: InputDecoration(
+              controller: _dayParagraphControllers[key],
+              decoration: const InputDecoration(
                 labelText: 'Max ¶',
-                border: const OutlineInputBorder(),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                suffixIcon: const Icon(Icons.format_list_numbered),
+                border: OutlineInputBorder(),
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                suffixIcon: Icon(Icons.format_list_numbered),
               ),
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -439,14 +569,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const SizedBox(width: 12),
           Expanded(
             child: TextField(
-              controller: TextEditingController(
-                text: dayConfig.maxChapters.toString(),
-              ),
-              decoration: InputDecoration(
+              controller: _dayChapterControllers[key],
+              decoration: const InputDecoration(
                 labelText: 'Max Ch',
-                border: const OutlineInputBorder(),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                suffixIcon: const Icon(Icons.book),
+                border: OutlineInputBorder(),
+                contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                suffixIcon: Icon(Icons.book),
               ),
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -461,99 +589,105 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _buildCategoryInput(String bookId, ReaderCategory category) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        children: [
-          CircleAvatar(
-            backgroundColor: _getCategoryColor(category.id),
-            radius: 20,
-            child: Text(
-              category.id,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final key = _catKey(bookId, category.id);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      elevation: 1,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Text(
-                  category.name,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
+                CircleAvatar(
+                  backgroundColor: _getCategoryColor(category.id),
+                  radius: 20,
+                  child: Text(
+                    category.id,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
-                Text(
-                  category.description,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        category.name,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        category.description,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
-          ),
-          SizedBox(
-            width: 80,
-            child: TextField(
-              controller: TextEditingController(
-                text: category.lineCount.toString(),
-              ),
-              decoration: const InputDecoration(
-                labelText: 'Lines',
-                border: OutlineInputBorder(),
-                contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              ),
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              onChanged: (value) {
-                category.lineCount = int.tryParse(value) ?? category.lineCount;
-              },
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _catLineControllers[key],
+                    decoration: const InputDecoration(
+                      labelText: 'Lines',
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                    ),
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (value) {
+                      category.lineCount = int.tryParse(value) ?? category.lineCount;
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _catParagraphControllers[key],
+                    decoration: const InputDecoration(
+                      labelText: '¶',
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                    ),
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (value) {
+                      category.paragraphCount = int.tryParse(value) ?? category.paragraphCount;
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _catChapterControllers[key],
+                    decoration: const InputDecoration(
+                      labelText: 'Ch',
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                    ),
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (value) {
+                      category.chapterCount = int.tryParse(value) ?? category.chapterCount;
+                    },
+                  ),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 70,
-            child: TextField(
-              controller: TextEditingController(
-                text: category.paragraphCount.toString(),
-              ),
-              decoration: const InputDecoration(
-                labelText: '¶',
-                border: OutlineInputBorder(),
-                contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              ),
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              onChanged: (value) {
-                category.paragraphCount = int.tryParse(value) ?? category.paragraphCount;
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 70,
-            child: TextField(
-              controller: TextEditingController(
-                text: category.chapterCount.toString(),
-              ),
-              decoration: const InputDecoration(
-                labelText: 'Ch',
-                border: OutlineInputBorder(),
-                contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              ),
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              onChanged: (value) {
-                category.chapterCount = int.tryParse(value) ?? category.chapterCount;
-              },
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

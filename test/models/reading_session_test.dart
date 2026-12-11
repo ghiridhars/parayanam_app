@@ -153,5 +153,86 @@ void main() {
       expect(colors[0], '#FF6B6B'); // Red
       expect(colors[9], '#2ECC71'); // Green
     });
+
+    test('coversDay handles UTC calendar cells vs local session dates without off-by-one', () {
+      final session = ReadingSession(
+        id: 'tz-1',
+        name: 'Dec 11-19 Session',
+        bookId: 'ramayanam',
+        startDate: DateTime(2026, 12, 11),
+        endDate: DateTime(2026, 12, 19),
+        userProfileId: 'demo@example.com',
+        readerIds: [],
+        colorCode: AppConstants.sessionColors[0],
+      );
+
+      // TableCalendar passes UTC midnight dates
+      expect(session.coversDay(DateTime.utc(2026, 12, 10)), false);
+      expect(session.coversDay(DateTime.utc(2026, 12, 11)), true);
+      expect(session.coversDay(DateTime.utc(2026, 12, 15)), true);
+      expect(session.coversDay(DateTime.utc(2026, 12, 19)), true);
+      expect(session.coversDay(DateTime.utc(2026, 12, 20)), false);
+    });
+
+    test('status helpers are mutually exclusive on exact midnight boundaries', () {
+      final session = ReadingSession(
+        id: 'boundary-1',
+        name: 'Boundary Session',
+        bookId: 'bhagavatam',
+        startDate: DateTime(2026, 12, 11),
+        endDate: DateTime(2026, 12, 17),
+        userProfileId: 'demo@example.com',
+        readerIds: [],
+        colorCode: AppConstants.sessionColors[0],
+      );
+
+      final dayBefore = DateTime(2026, 12, 10, 23, 59, 59);
+      final exactStartMidnight = DateTime(2026, 12, 11, 0, 0, 0);
+      final exactEndLate = DateTime(2026, 12, 17, 23, 59, 59);
+      final dayAfter = DateTime(2026, 12, 18, 0, 0, 0);
+
+      expect(session.isUpcoming(dayBefore), true);
+      expect(session.isActive(dayBefore), false);
+      expect(session.isCompleted(dayBefore), false);
+
+      expect(session.isUpcoming(exactStartMidnight), false);
+      expect(session.isActive(exactStartMidnight), true);
+      expect(session.isCompleted(exactStartMidnight), false);
+
+      expect(session.isUpcoming(exactEndLate), false);
+      expect(session.isActive(exactEndLate), true);
+      expect(session.isCompleted(exactEndLate), false);
+
+      expect(session.isUpcoming(dayAfter), false);
+      expect(session.isActive(dayAfter), false);
+      expect(session.isCompleted(dayAfter), true);
+      expect(session.totalDays, 7);
+    });
+
+    test('overlapsRange accurately detects month overlap', () {
+      final session = ReadingSession(
+        id: 'overlap-1',
+        name: 'Cross-Month Session',
+        bookId: 'bhagavatam',
+        startDate: DateTime(2026, 12, 28),
+        endDate: DateTime(2027, 1, 3),
+        userProfileId: 'demo@example.com',
+        readerIds: [],
+        colorCode: AppConstants.sessionColors[0],
+      );
+
+      expect(
+        session.overlapsRange(DateTime.utc(2026, 11, 1), DateTime.utc(2026, 11, 30)),
+        false,
+      );
+      expect(
+        session.overlapsRange(DateTime.utc(2026, 12, 1), DateTime.utc(2026, 12, 31)),
+        true,
+      );
+      expect(
+        session.overlapsRange(DateTime.utc(2027, 1, 1), DateTime.utc(2027, 1, 31)),
+        true,
+      );
+    });
   });
 }
