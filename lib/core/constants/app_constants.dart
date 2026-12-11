@@ -37,19 +37,6 @@ class AppConstants {
   static const int categoryDParagraphs = 3;
   static const int categoryDChapters = 1;
 
-  // === UI Opacity Values ===
-  /// Light overlay opacity (~20%)
-  static const int overlayOpacityLight = 51;
-  
-  /// Medium overlay opacity (~50%)
-  static const int overlayOpacityMedium = 128;
-  
-  /// Heavy overlay opacity (~90%)
-  static const int overlayOpacityHeavy = 230;
-  
-  /// Standard card overlay opacity
-  static const int cardOverlayOpacity = 179; // ~70%
-
   // === Password Security ===
   /// Bcrypt work factor (rounds)
   static const int bcryptWorkFactor = 12;
@@ -73,30 +60,6 @@ class AppConstants {
     '#F8B500', // Orange
     '#2ECC71', // Green
   ];
-
-  // === Storage Limits ===
-  /// Maximum number of sessions to display at once (for pagination)
-  static const int maxSessionsPerPage = 50;
-  
-  /// Maximum number of readers to display at once
-  static const int maxReadersPerPage = 100;
-
-  // === Timeouts ===
-  /// Network request timeout in seconds
-  static const int networkTimeoutSeconds = 30;
-  
-  /// Data load timeout in seconds
-  static const int dataLoadTimeoutSeconds = 10;
-
-  // === UI Configuration ===
-  /// Standard padding
-  static const double standardPadding = 16.0;
-  
-  /// Card elevation
-  static const double cardElevation = 2.0;
-  
-  /// Calendar marker max count
-  static const int calendarMarkersMaxCount = 3;
 
   // === Validation ===
   /// Email regex pattern

@@ -477,48 +477,56 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
         ],
       ),
       body: Container(
+        width: double.infinity,
         height: double.infinity,
         decoration: widget.book.backgroundImage != null
             ? BoxDecoration(
                 image: DecorationImage(
                   image: AssetImage(widget.book.backgroundImage!),
                   fit: BoxFit.cover,
-                  opacity: 0.6,
+                  opacity: 0.35,
                 ),
               )
             : null,
         child: SingleChildScrollView(
           padding: const EdgeInsets.only(bottom: 24),
-          child: Column(
-            children: [
-              if (widget.isReadOnly)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  color: Colors.amber.shade50.withValues(alpha: 0.9),
-                  child: Row(
-                    children: [
-                      Icon(Icons.lock_outline, size: 18, color: Colors.amber.shade900),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Viewing Day $_currentDay in read-only mode.',
-                          style: TextStyle(
-                            color: Colors.amber.shade900,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 800),
+              child: Column(
+                children: [
+                  if (widget.isReadOnly)
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.shade50.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                    ],
-                  ),
-                ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.lock_outline, size: 18, color: Colors.amber.shade900),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Viewing Day $_currentDay in read-only mode.',
+                              style: TextStyle(
+                                color: Colors.amber.shade900,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
 
-              // Add Reader Form
-              if (!widget.isReadOnly)
-                Card(
-              margin: const EdgeInsets.all(16),
-              elevation: 4,
-              color: Colors.white.withValues(alpha: 0.7),
+                  // Add Reader Form
+                  if (!widget.isReadOnly)
+                    Card(
+                  margin: const EdgeInsets.all(16),
+                  elevation: 4,
+                  color: Colors.white.withValues(alpha: 0.90),
               child: Padding(
                 padding: const EdgeInsets.all(16.0),
                 child: Column(
@@ -748,12 +756,17 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
 
             // Readers List
             if (_readers.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 32, horizontal: 16),
-                child: Center(
-                  child: Text(
-                    'No readers assigned yet',
-                    style: TextStyle(fontSize: 16, color: Colors.grey),
+              Card(
+                margin: const EdgeInsets.symmetric(horizontal: 16),
+                elevation: 2,
+                color: Colors.white.withValues(alpha: 0.90),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+                  child: Center(
+                    child: Text(
+                      'No readers assigned yet',
+                      style: TextStyle(fontSize: 16, color: Colors.grey),
+                    ),
                   ),
                 ),
               )
@@ -780,7 +793,7 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                   return Card(
                     margin: const EdgeInsets.only(bottom: 12),
                     elevation: 2,
-                    color: Colors.white.withValues(alpha: 0.7),
+                    color: Colors.white.withValues(alpha: 0.90),
                     child: ListTile(
                       leading: CircleAvatar(
                         backgroundColor: _getCategoryColor(category.id),
@@ -823,6 +836,8 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
               ),
           ],
         ),
+            ),
+          ),
         ),
       ),
     );

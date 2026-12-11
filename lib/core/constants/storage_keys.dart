@@ -37,11 +37,7 @@ class StorageKeys {
   // === Sessions ===
   /// All reading sessions (global)
   static const String sessions = 'sessions';
-  
-  /// Active session for a book and user: 'active_session_{bookId}_{userEmail}'
-  static String activeSession(String bookId, String userEmail) => 
-      'active_session_${bookId}_$userEmail';
-  
+
   /// Session-specific categories: 'session_categories_{sessionId}'
   static String sessionCategories(String sessionId) => 
       'session_categories_$sessionId';
@@ -57,10 +53,4 @@ class StorageKeys {
   /// Session-specific readers: 'session_readers_{sessionId}'
   static String sessionReaders(String sessionId) =>
       'session_readers_$sessionId';
-
-  // === App Settings ===
-  static const String appVersion = 'app_version';
-  static const String lastSyncTime = 'last_sync_time';
-  static const String isDarkMode = 'is_dark_mode';
-  static const String isFirstLaunch = 'is_first_launch';
 }

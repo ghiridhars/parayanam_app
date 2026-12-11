@@ -17,7 +17,7 @@ void main() {
       expect(bhagavatam.displayName, 'Bhagavatam');
       expect(bhagavatam.totalDays, 7);
       expect(bhagavatam.isActive, true);
-      expect(bhagavatam.backgroundImage, 'web/bagawatham.jpg');
+      expect(bhagavatam.backgroundImage, 'assets/images/bagawatham.jpg');
     });
 
     test('Book Ramayanam has correct properties', () {

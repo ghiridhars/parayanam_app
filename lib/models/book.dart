@@ -22,7 +22,7 @@ class Book {
       displayName: 'Bhagavatam',
       totalDays: 7,
       isActive: true,
-      backgroundImage: 'web/bagawatham.jpg',
+      backgroundImage: 'assets/images/bagawatham.jpg',
     ),
     Book(
       id: 'ramayanam',

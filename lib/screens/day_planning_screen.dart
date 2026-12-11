@@ -183,88 +183,98 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
         ],
       ),
       body: Container(
+        width: double.infinity,
+        height: double.infinity,
         decoration: widget.book.backgroundImage != null
             ? BoxDecoration(
                 image: DecorationImage(
                   image: AssetImage(widget.book.backgroundImage!),
                   fit: BoxFit.cover,
-                  opacity: 0.6,
+                  opacity: 0.35,
                 ),
               )
             : null,
-        child: Column(
-          children: [
-          // Session Info Header
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: sessionColor.withAlpha(51),
-              border: Border(
-                bottom: BorderSide(
-                  color: sessionColor,
-                  width: 3,
-                ),
-              ),
-            ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 800),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.calendar_today,
-                      size: 16,
-                      color: Colors.grey.shade700,
+                // Session Info Header
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Color.alphaBlend(
+                      sessionColor.withAlpha(40),
+                      Colors.white.withValues(alpha: 0.92),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '${_dateFormat.format(_session.startDate)} - ${_dateFormat.format(_session.endDate)}',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: Colors.grey.shade700,
-                          fontWeight: FontWeight.w500,
-                        ),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border(
+                      bottom: BorderSide(
+                        color: sessionColor,
+                        width: 3,
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  widget.isReadOnly
-                      ? 'Completed session (read-only) — select a day to view readers'
-                      : 'Select a day to assign readers',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey.shade600,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.calendar_today,
+                            size: 16,
+                            color: Colors.grey.shade700,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${_dateFormat.format(_session.startDate)} - ${_dateFormat.format(_session.endDate)}',
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: Colors.grey.shade700,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        widget.isReadOnly
+                            ? 'Completed session (read-only) — select a day to view readers'
+                            : 'Select a day to assign readers',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey.shade700,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          ),
 
-          // Days List
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.all(16),
-              itemCount: _dayStatuses.length,
-              itemBuilder: (context, index) {
-                final dayStatus = _dayStatuses[index];
-                final dayConfig = index < _dayConfigs.length
-                    ? _dayConfigs[index]
-                    : DayConfiguration(
-                        dayNumber: dayStatus.dayNumber,
-                        maxLines: AppConstants.defaultMaxLinesPerDay,
-                      );
-                final dayReadOnly = widget.isReadOnly || dayStatus.isDone;
-                
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  elevation: dayStatus.isDone ? 4 : 2,
-                  color: dayStatus.isDone 
-                      ? Colors.green.shade50.withValues(alpha: 0.7)
-                      : Colors.white.withValues(alpha: 0.7),
+                // Days List
+                Expanded(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: _dayStatuses.length,
+                    itemBuilder: (context, index) {
+                      final dayStatus = _dayStatuses[index];
+                      final dayConfig = index < _dayConfigs.length
+                          ? _dayConfigs[index]
+                          : DayConfiguration(
+                              dayNumber: dayStatus.dayNumber,
+                              maxLines: AppConstants.defaultMaxLinesPerDay,
+                            );
+                      final dayReadOnly = widget.isReadOnly || dayStatus.isDone;
+
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        elevation: dayStatus.isDone ? 4 : 2,
+                        color: dayStatus.isDone
+                            ? Colors.green.shade50.withValues(alpha: 0.90)
+                            : Colors.white.withValues(alpha: 0.90),
                   child: Container(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(4),
@@ -422,6 +432,8 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
             ),
           ),
         ],
+            ),
+          ),
         ),
       ),
     );

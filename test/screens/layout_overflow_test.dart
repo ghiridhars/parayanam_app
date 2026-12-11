@@ -150,6 +150,17 @@ void main() {
           platform: profile.platform,
           textScale: profile.textScale,
         );
+        expect(find.text('2 weeks'), findsNothing);
+        final bgSize = tester.getSize(
+          find
+              .descendant(
+                of: find.byType(Scaffold),
+                matching: find.byType(Container),
+              )
+              .first,
+        );
+        expect(bgSize.width, profile.size.width);
+        expect(bgSize.height, greaterThanOrEqualTo(profile.size.height - kToolbarHeight));
       });
 
       testWidgets('CreateSessionScreen has no overflow on ${profile.name}', (tester) async {

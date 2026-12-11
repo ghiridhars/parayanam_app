@@ -118,151 +118,175 @@ class _SessionsScreenState extends State<SessionsScreen> {
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
       ),
       body: Container(
+        width: double.infinity,
+        height: double.infinity,
         decoration: widget.selectedBook?.backgroundImage != null
             ? BoxDecoration(
                 image: DecorationImage(
                   image: AssetImage(widget.selectedBook!.backgroundImage!),
                   fit: BoxFit.cover,
-                  opacity: 0.6,
+                  opacity: 0.35,
                 ),
               )
             : null,
         child: SingleChildScrollView(
           padding: const EdgeInsets.only(bottom: 88),
-          child: Column(
-            children: [
-              // Info message when coming from book selection
-              if (widget.selectedBook != null)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  color: Colors.blue.shade50.withAlpha(230),
-                  child: Row(
-                    children: [
-                      Icon(Icons.info_outline, color: Colors.blue.shade700),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          'Select a session to plan days or assign readers. Create a new session if none exists.',
-                          style: TextStyle(
-                            color: Colors.blue.shade700,
-                            fontSize: 14,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 800),
+              child: Column(
+                children: [
+                  // Info message when coming from book selection
+                  if (widget.selectedBook != null)
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.shade50.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.blue.shade100),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.info_outline, color: Colors.blue.shade700),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Select a session to plan days or assign readers. Create a new session if none exists.',
+                              style: TextStyle(
+                                color: Colors.blue.shade700,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                  // Calendar View
+                  Card(
+                    margin: const EdgeInsets.all(16),
+                    elevation: 4,
+                    color: Colors.white.withValues(alpha: 0.90),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
+                      child: TableCalendar(
+                        firstDay: DateTime.utc(2020, 1, 1),
+                        lastDay: DateTime.utc(2050, 12, 31),
+                        focusedDay: _focusedDay,
+                        selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
+                        calendarFormat: CalendarFormat.month,
+                        startingDayOfWeek: StartingDayOfWeek.monday,
+                        daysOfWeekHeight: 24,
+                        headerStyle: const HeaderStyle(
+                          formatButtonVisible: false,
+                          titleCentered: true,
+                        ),
+                        calendarStyle: CalendarStyle(
+                          markersMaxCount: 3,
+                          markerDecoration: const BoxDecoration(
+                            color: Colors.blue,
+                            shape: BoxShape.circle,
+                          ),
+                          todayDecoration: BoxDecoration(
+                            color: Colors.orange.withAlpha(128),
+                            shape: BoxShape.circle,
+                          ),
+                          selectedDecoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.primary,
+                            shape: BoxShape.circle,
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-
-              // Calendar View
-              Card(
-                margin: const EdgeInsets.all(16),
-                elevation: 4,
-                color: Colors.white.withValues(alpha: 0.7),
-                child: TableCalendar(
-                  firstDay: DateTime.utc(2020, 1, 1),
-                  lastDay: DateTime.utc(2050, 12, 31),
-                  focusedDay: _focusedDay,
-                  selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
-                  calendarFormat: CalendarFormat.month,
-                  startingDayOfWeek: StartingDayOfWeek.monday,
-                  calendarStyle: CalendarStyle(
-                    markersMaxCount: 3,
-                    markerDecoration: const BoxDecoration(
-                      color: Colors.blue,
-                      shape: BoxShape.circle,
-                    ),
-                    todayDecoration: BoxDecoration(
-                      color: Colors.orange.withAlpha(128),
-                      shape: BoxShape.circle,
-                    ),
-                    selectedDecoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.primary,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  eventLoader: _getSessionsForDay,
-                  onDaySelected: (selectedDay, focusedDay) {
-                    setState(() {
-                      _selectedDay = selectedDay;
-                      _focusedDay = focusedDay;
-                      _filterByDay = true; // Enable day filter when a day is clicked
-                    });
-                  },
-                  onPageChanged: (focusedDay) {
-                    setState(() {
-                      _focusedDay = focusedDay;
-                      _filterByDay = false; // Reset to month view when changing months
-                      _selectedDay = null;
-                    });
-                  },
-                  calendarBuilders: CalendarBuilders(
-                    markerBuilder: (context, date, sessions) {
-                      if (sessions.isEmpty) return null;
-
-                      final typedSessions = sessions.cast<ReadingSession>();
-
-                      return Positioned(
-                        bottom: 1,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: typedSessions.take(3).map((session) {
-                            return Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 1),
-                              width: 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: _parseColor(session.colorCode),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-
-              // Header with view toggle
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                color: Colors.white.withValues(alpha: 0.7),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _filterByDay && _selectedDay != null
-                            ? 'Sessions on ${_dateFormat.format(_selectedDay!)}'
-                            : 'All Sessions in ${_monthFormat.format(_focusedDay)}',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    if (_filterByDay && _selectedDay != null)
-                      TextButton.icon(
-                        onPressed: () {
+                        eventLoader: _getSessionsForDay,
+                        onDaySelected: (selectedDay, focusedDay) {
                           setState(() {
+                            _selectedDay = selectedDay;
+                            _focusedDay = focusedDay;
+                            _filterByDay = true;
+                          });
+                        },
+                        onPageChanged: (focusedDay) {
+                          setState(() {
+                            _focusedDay = focusedDay;
                             _filterByDay = false;
                             _selectedDay = null;
                           });
                         },
-                        icon: const Icon(Icons.view_list, size: 18),
-                        label: const Text('Show All Month'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: Theme.of(context).colorScheme.primary,
+                        calendarBuilders: CalendarBuilders(
+                          markerBuilder: (context, date, sessions) {
+                            if (sessions.isEmpty) return null;
+
+                            final typedSessions = sessions.cast<ReadingSession>();
+
+                            return Positioned(
+                              bottom: 3,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: typedSessions.take(3).map((session) {
+                                  return Container(
+                                    margin: const EdgeInsets.symmetric(horizontal: 1),
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: _parseColor(session.colorCode),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            );
+                          },
                         ),
                       ),
-                  ],
-                ),
-              ),
+                    ),
+                  ),
 
-              // Sessions list
-              _buildSessionsList(),
-            ],
+                  // Header with view toggle
+                  Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.90),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _filterByDay && _selectedDay != null
+                                ? 'Sessions on ${_dateFormat.format(_selectedDay!)}'
+                                : 'All Sessions in ${_monthFormat.format(_focusedDay)}',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        if (_filterByDay && _selectedDay != null)
+                          TextButton.icon(
+                            onPressed: () {
+                              setState(() {
+                                _filterByDay = false;
+                                _selectedDay = null;
+                              });
+                            },
+                            icon: const Icon(Icons.view_list, size: 18),
+                            label: const Text('Show All Month'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+
+                  // Sessions list
+                  _buildSessionsList(),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -304,33 +328,38 @@ class _SessionsScreenState extends State<SessionsScreen> {
     final filteredSessions = sessionsToShow;
     
     if (filteredSessions.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
-        child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.event_busy,
-                size: 64,
-                color: Colors.grey.shade400,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                _filterByDay && _selectedDay != null
-                    ? (widget.selectedBook != null
-                        ? 'No ${widget.selectedBook!.displayName} sessions on ${_dateFormat.format(_selectedDay!)}'
-                        : 'No sessions on ${_dateFormat.format(_selectedDay!)}')
-                    : (widget.selectedBook != null
-                        ? 'No ${widget.selectedBook!.displayName} sessions in ${_monthFormat.format(_focusedDay)}'
-                        : 'No sessions in ${_monthFormat.format(_focusedDay)}'),
-                style: TextStyle(
-                  fontSize: 16,
-                  color: Colors.grey.shade600,
+      return Card(
+        margin: const EdgeInsets.all(16),
+        elevation: 2,
+        color: Colors.white.withValues(alpha: 0.90),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+          child: Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.event_busy,
+                  size: 56,
+                  color: Colors.grey.shade400,
                 ),
-                textAlign: TextAlign.center,
-              ),
-            ],
+                const SizedBox(height: 16),
+                Text(
+                  _filterByDay && _selectedDay != null
+                      ? (widget.selectedBook != null
+                          ? 'No ${widget.selectedBook!.displayName} sessions on ${_dateFormat.format(_selectedDay!)}'
+                          : 'No sessions on ${_dateFormat.format(_selectedDay!)}')
+                      : (widget.selectedBook != null
+                          ? 'No ${widget.selectedBook!.displayName} sessions in ${_monthFormat.format(_focusedDay)}'
+                          : 'No sessions in ${_monthFormat.format(_focusedDay)}'),
+                  style: TextStyle(
+                    fontSize: 16,
+                    color: Colors.grey.shade700,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -349,7 +378,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
         return Card(
           margin: const EdgeInsets.only(bottom: 12),
           elevation: 2,
-          color: Colors.white.withValues(alpha: 0.7),
+          color: Colors.white.withValues(alpha: 0.90),
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(4),

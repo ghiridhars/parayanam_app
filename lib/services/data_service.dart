@@ -574,55 +574,6 @@ class DataService {
     return userSessions.where((s) => s.bookId == bookId).toList();
   }
 
-  Future<ReadingSession?> getActiveSession(String bookId) async {
-    try {
-      final currentUserEmail = await getCurrentUserEmail();
-      if (currentUserEmail == null) return null;
-      
-      final prefs = await SharedPreferences.getInstance();
-      final sessionId = prefs.getString(StorageKeys.activeSession(bookId, currentUserEmail));
-      
-      if (sessionId == null) return null;
-      
-      final sessions = await getAllReadingSessions();
-      try {
-        return sessions.firstWhere((s) => s.id == sessionId);
-      } catch (e) {
-        return null;
-      }
-    } catch (e, stackTrace) {
-      AppLogger.error('Failed to get active session', e, stackTrace);
-      return null;
-    }
-  }
-
-  Future<void> setActiveSession(String bookId, String sessionId) async {
-    try {
-      final currentUserEmail = await getCurrentUserEmail();
-      if (currentUserEmail == null) return;
-      
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(StorageKeys.activeSession(bookId, currentUserEmail), sessionId);
-      AppLogger.data('Set', 'active session', sessionId);
-    } catch (e, stackTrace) {
-      AppLogger.error('Failed to set active session', e, stackTrace);
-      throw StorageException('Failed to set active session', originalError: e);
-    }
-  }
-
-  Future<void> clearActiveSession(String bookId) async {
-    try {
-      final currentUserEmail = await getCurrentUserEmail();
-      if (currentUserEmail == null) return;
-      
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(StorageKeys.activeSession(bookId, currentUserEmail));
-      AppLogger.data('Cleared', 'active session for $bookId');
-    } catch (e, stackTrace) {
-      AppLogger.error('Failed to clear active session', e, stackTrace);
-    }
-  }
-
   // Save session-specific configurations
   Future<void> saveSessionCategories(String sessionId, List<ReaderCategory> categories) async {
     try {
@@ -682,7 +633,6 @@ class DataService {
     try {
       AppLogger.data('Deleting', 'reading session', sessionId);
       final sessions = await _getAllSessionsGlobal();
-      final deletedSession = sessions.where((s) => s.id == sessionId).toList();
       sessions.removeWhere((s) => s.id == sessionId);
 
       final prefs = await SharedPreferences.getInstance();
@@ -694,16 +644,6 @@ class DataService {
       await prefs.remove(StorageKeys.sessionDayConfig(sessionId));
       await prefs.remove(StorageKeys.dayStatuses(sessionId));
       await prefs.remove(StorageKeys.sessionReaders(sessionId));
-
-      for (final removed in deletedSession) {
-        final activeKey = StorageKeys.activeSession(
-          removed.bookId,
-          removed.userProfileId,
-        );
-        if (prefs.getString(activeKey) == sessionId) {
-          await prefs.remove(activeKey);
-        }
-      }
     } catch (e, stackTrace) {
       AppLogger.error('Failed to delete reading session', e, stackTrace);
       throw StorageException('Failed to delete reading session', originalError: e);
