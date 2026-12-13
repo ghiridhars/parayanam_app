@@ -43,3 +43,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Local reference documents and manual CSV exports
+/SLOKA NUMBER.pdf
+/*.csv

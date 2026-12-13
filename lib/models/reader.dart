@@ -12,6 +12,10 @@ class Reader {
   final String bookId;
   final int dayNumber;
   final String? sessionId;
+  final String? adhyayamId;
+  final String? skandhamName;
+  final int? adhyayamNumber;
+  final int? slokaCount;
 
   Reader({
     required this.id,
@@ -27,6 +31,10 @@ class Reader {
     required this.bookId,
     this.dayNumber = 1,
     this.sessionId,
+    this.adhyayamId,
+    this.skandhamName,
+    this.adhyayamNumber,
+    this.slokaCount,
   });
 
   int get totalLines => endLine >= startLine ? endLine - startLine + 1 : 0;
@@ -34,6 +42,19 @@ class Reader {
       endParagraph >= startParagraph ? endParagraph - startParagraph + 1 : 0;
   int get totalChapters =>
       endChapter >= startChapter ? endChapter - startChapter + 1 : 0;
+
+  bool get hasAdhyayamAssignment => adhyayamId != null && adhyayamId!.isNotEmpty;
+  int get effectiveLines => slokaCount ?? totalLines;
+  String get adhyayamLabel {
+    if (!hasAdhyayamAssignment) {
+      return 'Chapter $startChapter';
+    }
+    final skandham = skandhamName?.trim() ?? '';
+    final chapter = adhyayamNumber ?? startChapter;
+    return skandham.isNotEmpty
+        ? '$skandham • Adhyayam $chapter'
+        : 'Adhyayam $chapter';
+  }
 
   Reader copyWith({
     String? id,
@@ -49,6 +70,10 @@ class Reader {
     String? bookId,
     int? dayNumber,
     String? sessionId,
+    String? adhyayamId,
+    String? skandhamName,
+    int? adhyayamNumber,
+    int? slokaCount,
   }) {
     return Reader(
       id: id ?? this.id,
@@ -64,6 +89,10 @@ class Reader {
       bookId: bookId ?? this.bookId,
       dayNumber: dayNumber ?? this.dayNumber,
       sessionId: sessionId ?? this.sessionId,
+      adhyayamId: adhyayamId ?? this.adhyayamId,
+      skandhamName: skandhamName ?? this.skandhamName,
+      adhyayamNumber: adhyayamNumber ?? this.adhyayamNumber,
+      slokaCount: slokaCount ?? this.slokaCount,
     );
   }
 
@@ -82,6 +111,10 @@ class Reader {
       'bookId': bookId,
       'dayNumber': dayNumber,
       if (sessionId != null) 'sessionId': sessionId,
+      if (adhyayamId != null) 'adhyayamId': adhyayamId,
+      if (skandhamName != null) 'skandhamName': skandhamName,
+      if (adhyayamNumber != null) 'adhyayamNumber': adhyayamNumber,
+      if (slokaCount != null) 'slokaCount': slokaCount,
     };
   }
 
@@ -100,6 +133,10 @@ class Reader {
       bookId: json['bookId'],
       dayNumber: json['dayNumber'] ?? 1,
       sessionId: json['sessionId'],
+      adhyayamId: json['adhyayamId'],
+      skandhamName: json['skandhamName'],
+      adhyayamNumber: json['adhyayamNumber'],
+      slokaCount: json['slokaCount'],
     );
   }
 }

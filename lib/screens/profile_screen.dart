@@ -3,10 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../core/constants/app_config.dart';
+import '../core/theme/category_colors.dart';
+import '../core/utils/app_logger.dart';
+import '../core/utils/validators.dart';
 import '../models/user_profile.dart';
 import '../models/book.dart';
 import '../models/reader_category.dart';
 import '../models/day_configuration.dart';
+import '../models/bhagavatam_schedule.dart';
 import '../services/data_service.dart';
 import 'login_screen.dart';
 
@@ -35,6 +39,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final Map<String, TextEditingController> _catLineControllers = {};
   final Map<String, TextEditingController> _catParagraphControllers = {};
   final Map<String, TextEditingController> _catChapterControllers = {};
+  final Map<String, TextEditingController> _catMinLineControllers = {};
+  final Map<String, TextEditingController> _catMaxLineControllers = {};
   bool _isLoading = true;
 
   @override
@@ -65,12 +71,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
     for (final c in _catChapterControllers.values) {
       c.dispose();
     }
+    for (final c in _catMinLineControllers.values) {
+      c.dispose();
+    }
+    for (final c in _catMaxLineControllers.values) {
+      c.dispose();
+    }
     _dayLineControllers.clear();
     _dayParagraphControllers.clear();
     _dayChapterControllers.clear();
     _catLineControllers.clear();
     _catParagraphControllers.clear();
     _catChapterControllers.clear();
+    _catMinLineControllers.clear();
+    _catMaxLineControllers.clear();
   }
 
   @override
@@ -116,6 +130,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             TextEditingController(text: category.paragraphCount.toString());
         _catChapterControllers[key] =
             TextEditingController(text: category.chapterCount.toString());
+        _catMinLineControllers[key] =
+            TextEditingController(text: category.minLines.toString());
+        _catMaxLineControllers[key] =
+            TextEditingController(text: category.maxLines?.toString() ?? '');
       }
     }
 
@@ -134,49 +152,170 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final categories = _bookCategories[bookId];
     if (categories == null) return;
 
-    for (final category in categories) {
-      final key = _catKey(bookId, category.id);
-      final lines = int.tryParse(_catLineControllers[key]?.text ?? '');
-      final paragraphs = int.tryParse(_catParagraphControllers[key]?.text ?? '');
-      final chapters = int.tryParse(_catChapterControllers[key]?.text ?? '');
-      if (lines == null || lines < 1 ||
-          paragraphs == null || paragraphs < 1 ||
-          chapters == null || chapters < 1) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Category ${category.id} values must be at least 1'),
-            backgroundColor: Colors.red,
-          ),
-        );
+    final isCanonical = BhagavatamSchedule.isCanonicalBook(bookId);
+    final List<ReaderCategory> validated;
+
+    if (isCanonical) {
+      final rangeResult = Validators.validateCanonicalCategoryRanges(
+        categories
+            .map(
+              (c) => (
+                id: c.id,
+                minText: _catMinLineControllers[_catKey(bookId, c.id)]?.text ?? '',
+                maxText: _catMaxLineControllers[_catKey(bookId, c.id)]?.text ?? '',
+              ),
+            )
+            .toList(),
+      );
+      if (rangeResult.error != null || rangeResult.ranges == null) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(rangeResult.error ?? 'Invalid category ranges'),
+              backgroundColor: Colors.red,
+            ),
+          );
         return;
       }
-      category.lineCount = lines;
-      category.paragraphCount = paragraphs;
-      category.chapterCount = chapters;
+
+      final rangeById = {for (final r in rangeResult.ranges!) r.id: r};
+      validated = categories.map((category) {
+        final r = rangeById[category.id]!;
+        final updated = category.copyWith(
+          minLines: r.minLines,
+          maxLines: r.maxLines,
+          clearMaxLines: r.maxLines == null,
+          lineCount: ReaderCategory.representativeLineCount(
+            minLines: r.minLines,
+            maxLines: r.maxLines,
+            current: category.lineCount,
+          ),
+          chapterCount: 1,
+        );
+        return updated.copyWith(
+          description: 'Reader who reads ${updated.rangeLabel}',
+        );
+      }).toList();
+    } else {
+      validated = [];
+      for (final category in categories) {
+        final key = _catKey(bookId, category.id);
+        final lines = int.tryParse(_catLineControllers[key]?.text ?? '');
+        final paragraphs =
+            int.tryParse(_catParagraphControllers[key]?.text ?? '');
+        final chapters = int.tryParse(_catChapterControllers[key]?.text ?? '');
+        if (lines == null ||
+            lines < 1 ||
+            paragraphs == null ||
+            paragraphs < 1 ||
+            chapters == null ||
+            chapters < 1) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content:
+                  Text('Category ${category.id} values must be at least 1'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          return;
+        }
+        validated.add(
+          category.copyWith(
+            lineCount: lines,
+            paragraphCount: paragraphs,
+            chapterCount: chapters,
+          ),
+        );
+      }
     }
 
-    await _dataService.saveCategories(bookId, categories);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Category settings saved'),
-        backgroundColor: Colors.green,
-      ),
-    );
+    try {
+      await _dataService.saveCategories(bookId, validated);
+      if (!mounted) return;
+      setState(() {
+        _bookCategories[bookId] = validated;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Category settings saved'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to save categories for $bookId', e, stackTrace);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to save category settings: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _resetCanonicalCategories(String bookId) async {
+    try {
+      final defaults = ReaderCategory.getDefaultCategories();
+      await _dataService.saveCategories(bookId, defaults);
+      if (!mounted) return;
+      for (final cat in defaults) {
+        final key = _catKey(bookId, cat.id);
+        final minController = _catMinLineControllers[key];
+        if (minController != null) {
+          minController.text = cat.minLines.toString();
+        } else {
+          _catMinLineControllers[key] =
+              TextEditingController(text: cat.minLines.toString());
+        }
+        final maxController = _catMaxLineControllers[key];
+        final maxStr = cat.maxLines?.toString() ?? '';
+        if (maxController != null) {
+          maxController.text = maxStr;
+        } else {
+          _catMaxLineControllers[key] = TextEditingController(text: maxStr);
+        }
+      }
+      setState(() {
+        _bookCategories[bookId] = defaults;
+      });
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Category ranges reset to Saptaham defaults'),
+            backgroundColor: Colors.blue,
+          ),
+        );
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to reset categories for $bookId', e, stackTrace);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to reset categories: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   Future<void> _saveDayConfigurations(String bookId) async {
     final dayConfigs = _bookDayConfigs[bookId];
     if (dayConfigs == null) return;
 
+    final validated = <DayConfiguration>[];
     for (final dayConfig in dayConfigs) {
       final key = _dayKey(bookId, dayConfig.dayNumber);
       final maxLines = int.tryParse(_dayLineControllers[key]?.text ?? '');
-      final maxParagraphs = int.tryParse(_dayParagraphControllers[key]?.text ?? '');
+      final maxParagraphs =
+          int.tryParse(_dayParagraphControllers[key]?.text ?? '');
       final maxChapters = int.tryParse(_dayChapterControllers[key]?.text ?? '');
-      if (maxLines == null || maxLines < 1 ||
-          maxParagraphs == null || maxParagraphs < 1 ||
-          maxChapters == null || maxChapters < 1) {
+      if (maxLines == null ||
+          maxLines < 1 ||
+          maxParagraphs == null ||
+          maxParagraphs < 1 ||
+          maxChapters == null ||
+          maxChapters < 1) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Day ${dayConfig.dayNumber} limits must be at least 1'),
@@ -185,19 +324,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
         );
         return;
       }
-      dayConfig.maxLines = maxLines;
-      dayConfig.maxParagraphs = maxParagraphs;
-      dayConfig.maxChapters = maxChapters;
+      validated.add(
+        DayConfiguration(
+          dayNumber: dayConfig.dayNumber,
+          maxLines: maxLines,
+          maxParagraphs: maxParagraphs,
+          maxChapters: maxChapters,
+        ),
+      );
     }
 
-    await _dataService.saveDayConfigurations(bookId, dayConfigs);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Day configuration saved'),
-        backgroundColor: Colors.green,
-      ),
-    );
+    try {
+      await _dataService.saveDayConfigurations(bookId, validated);
+      if (!mounted) return;
+      setState(() {
+        _bookDayConfigs[bookId] = validated;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Day configuration saved'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to save day configurations', e, stackTrace);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to save day configuration: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   Future<void> _logout() async {
@@ -417,39 +575,85 @@ class _ProfileScreenState extends State<ProfileScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Day Configuration Section
-                  const Text(
-                    'Day Configuration',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
+                  if (BhagavatamSchedule.isCanonicalBook(book.id)) ...[
+                    const Text(
+                      'Canonical Saptaham Schedule',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Set maximum lines, paragraphs, and chapters that can be read each day',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.grey,
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.blue.shade100),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '7 Days • ${BhagavatamSchedule.totalAdhyayams()} Adhyayams • ${NumberFormat('#,###').format(BhagavatamSchedule.totalSlokas())} slokas',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'Days 1–5: 51 Adhyayams/day • Day 6: 49 • Day 7: 31',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Optional +${BhagavatamSchedule.mahatmyamAdhyayamCount} Mahatmyam Adhyayams (${BhagavatamSchedule.mahatmyamSlokaCount} slokas) toggle available per session.',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  ...dayConfigs.map((dayConfig) {
-                    return _buildDayConfigInput(book.id, dayConfig);
-                  }),
-                  const SizedBox(height: 16),
-                  ElevatedButton.icon(
-                    onPressed: () => _saveDayConfigurations(book.id),
-                    icon: const Icon(Icons.save),
-                    label: const Text('Save Day Configuration'),
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
-                      backgroundColor: Colors.green,
-                      foregroundColor: Colors.white,
+                    const Divider(height: 32),
+                  ] else ...[
+                    // Day Configuration Section
+                    const Text(
+                      'Day Configuration',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                  ),
-                  const Divider(height: 32),
-                  
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Set maximum slokas, paragraphs, and chapters that can be read each day',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ...dayConfigs.map((dayConfig) {
+                      return _buildDayConfigInput(book.id, dayConfig);
+                    }),
+                    const SizedBox(height: 16),
+                    ElevatedButton.icon(
+                      onPressed: () => _saveDayConfigurations(book.id),
+                      icon: const Icon(Icons.save),
+                      label: const Text('Save Day Configuration'),
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 12,
+                          horizontal: 24,
+                        ),
+                        backgroundColor: Colors.green,
+                        foregroundColor: Colors.white,
+                      ),
+                    ),
+                    const Divider(height: 32),
+                  ],
+
                   // Reader Categories Section
                   const Text(
                     'Reader Categories',
@@ -463,15 +667,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     return _buildCategoryInput(book.id, category);
                   }),
                   const SizedBox(height: 16),
-                  ElevatedButton.icon(
-                    onPressed: () => _saveCategories(book.id),
-                    icon: const Icon(Icons.save),
-                    label: const Text('Save Categories'),
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
-                      backgroundColor: Theme.of(context).colorScheme.primary,
-                      foregroundColor: Colors.white,
-                    ),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      ElevatedButton.icon(
+                        onPressed: () => _saveCategories(book.id),
+                        icon: const Icon(Icons.save),
+                        label: const Text('Save Categories'),
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 12,
+                            horizontal: 24,
+                          ),
+                          backgroundColor: Theme.of(context).colorScheme.primary,
+                          foregroundColor: Colors.white,
+                        ),
+                      ),
+                      if (BhagavatamSchedule.isCanonicalBook(book.id))
+                        OutlinedButton.icon(
+                          onPressed: () => _resetCanonicalCategories(book.id),
+                          icon: const Icon(Icons.restore),
+                          label: const Text('Reset to Default Ranges'),
+                        ),
+                    ],
                   ),
                 ],
               ),
@@ -537,7 +756,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: TextField(
               controller: _dayLineControllers[key],
               decoration: const InputDecoration(
-                labelText: 'Max Lines',
+                labelText: 'Max Slokas',
                 border: OutlineInputBorder(),
                 contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 suffixIcon: Icon(Icons.numbers),
@@ -590,6 +809,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Widget _buildCategoryInput(String bookId, ReaderCategory category) {
     final key = _catKey(bookId, category.id);
+    final isCanonical = BhagavatamSchedule.isCanonicalBook(bookId);
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       elevation: 1,
@@ -623,7 +843,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
                       Text(
-                        category.description,
+                        isCanonical
+                            ? 'Capacity: ${category.rangeLabel}'
+                            : category.description,
                         style: const TextStyle(
                           fontSize: 12,
                           color: Colors.grey,
@@ -635,75 +857,112 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _catLineControllers[key],
-                    decoration: const InputDecoration(
-                      labelText: 'Lines',
-                      border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            if (isCanonical)
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _catMinLineControllers[key],
+                      decoration: const InputDecoration(
+                        labelText: 'Min Slokas',
+                        border: OutlineInputBorder(),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 8,
+                        ),
+                      ),
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     ),
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    onChanged: (value) {
-                      category.lineCount = int.tryParse(value) ?? category.lineCount;
-                    },
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _catParagraphControllers[key],
-                    decoration: const InputDecoration(
-                      labelText: '¶',
-                      border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _catMaxLineControllers[key],
+                      decoration: const InputDecoration(
+                        labelText: 'Max Slokas',
+                        hintText: 'No max',
+                        border: OutlineInputBorder(),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 8,
+                        ),
+                      ),
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     ),
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    onChanged: (value) {
-                      category.paragraphCount = int.tryParse(value) ?? category.paragraphCount;
-                    },
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _catChapterControllers[key],
-                    decoration: const InputDecoration(
-                      labelText: 'Ch',
-                      border: OutlineInputBorder(),
-                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                ],
+              )
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _catLineControllers[key],
+                      decoration: const InputDecoration(
+                        labelText: 'Slokas',
+                        border: OutlineInputBorder(),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 8,
+                        ),
+                      ),
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      onChanged: (value) {
+                        category.lineCount = int.tryParse(value) ?? category.lineCount;
+                      },
                     ),
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    onChanged: (value) {
-                      category.chapterCount = int.tryParse(value) ?? category.chapterCount;
-                    },
                   ),
-                ),
-              ],
-            ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _catParagraphControllers[key],
+                      decoration: const InputDecoration(
+                        labelText: '¶',
+                        border: OutlineInputBorder(),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 8,
+                        ),
+                      ),
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      onChanged: (value) {
+                        category.paragraphCount =
+                            int.tryParse(value) ?? category.paragraphCount;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _catChapterControllers[key],
+                      decoration: const InputDecoration(
+                        labelText: 'Ch',
+                        border: OutlineInputBorder(),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 8,
+                        ),
+                      ),
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      onChanged: (value) {
+                        category.chapterCount =
+                            int.tryParse(value) ?? category.chapterCount;
+                      },
+                    ),
+                  ),
+                ],
+              ),
           ],
         ),
       ),
     );
   }
 
-  Color _getCategoryColor(String categoryId) {
-    switch (categoryId) {
-      case 'A':
-        return Colors.green;
-      case 'B':
-        return Colors.blue;
-      case 'C':
-        return Colors.orange;
-      case 'D':
-        return Colors.red;
-      default:
-        return Colors.grey;
-    }
-  }
+  Color _getCategoryColor(String categoryId) =>
+      CategoryColors.forId(categoryId);
 }

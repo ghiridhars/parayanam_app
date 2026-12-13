@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:reader_app/core/constants/app_constants.dart';
 import 'package:reader_app/core/errors/exceptions.dart';
 import 'package:reader_app/models/reader.dart';
+import 'package:reader_app/models/reader_category.dart';
 import 'package:reader_app/models/reading_session.dart';
 import 'package:reader_app/models/user_profile.dart';
 import 'package:reader_app/services/data_service.dart';
@@ -233,6 +234,170 @@ void main() {
         () => dataService.registerUser('Test User', 'not-an-email', 'secret123'),
         throwsA(isA<ValidationException>()),
       );
+    });
+
+    test('Adhyayam-assigned readers do not shift when another reader is deleted and duplicates are rejected', () async {
+      final profile = UserProfile(
+        email: 'saptaham@example.com',
+        name: 'Admin',
+        passwordHash: 'hash',
+        createdAt: DateTime(2026, 12, 1),
+      );
+      await dataService.setDemoUser(profile);
+
+      var session = makeSession(id: 's-adhyayam', userId: profile.id);
+      await dataService.saveReadingSession(session);
+
+      final r1 = Reader(
+        id: 'adh-r1',
+        name: 'Reader A',
+        categoryId: 'A',
+        punchInTime: DateTime(2026, 12, 11, 8, 0),
+        startLine: 1,
+        endLine: 58,
+        startParagraph: 1,
+        endParagraph: 1,
+        startChapter: 7,
+        endChapter: 7,
+        bookId: 'bhagavatam',
+        dayNumber: 1,
+        adhyayamId: 's1_ch7',
+        skandhamName: 'Skandham I',
+        adhyayamNumber: 7,
+        slokaCount: 58,
+      );
+
+      final r2 = Reader(
+        id: 'adh-r2',
+        name: 'Reader D',
+        categoryId: 'D',
+        punchInTime: DateTime(2026, 12, 11, 8, 5),
+        startLine: 1,
+        endLine: 23,
+        startParagraph: 1,
+        endParagraph: 1,
+        startChapter: 1,
+        endChapter: 1,
+        bookId: 'bhagavatam',
+        dayNumber: 1,
+        adhyayamId: 's1_ch1',
+        skandhamName: 'Skandham I',
+        adhyayamNumber: 1,
+        slokaCount: 23,
+      );
+
+      session = await dataService.addReaderToSession(session, r1, totalDays: 7);
+      session = await dataService.addReaderToSession(session, r2, totalDays: 7);
+
+      // Duplicate Adhyayam assignment must be rejected
+      final duplicate = r1.copyWith(id: 'adh-dup', name: 'Duplicate');
+      await expectLater(
+        () => dataService.addReaderToSession(session, duplicate, totalDays: 7),
+        throwsA(isA<ValidationException>()),
+      );
+
+      // Delete r1; r2 must retain its exact Adhyayam (s1_ch1, 23 lines) untouched
+      session = await dataService.deleteReaderFromSession(session, 'adh-r1', totalDays: 7);
+      final remaining = await dataService.loadSessionReaders(session.id);
+      expect(remaining.length, 1);
+      expect(remaining.first.id, 'adh-r2');
+      expect(remaining.first.adhyayamId, 's1_ch1');
+      expect(remaining.first.skandhamName, 'Skandham I');
+      expect(remaining.first.adhyayamNumber, 1);
+      expect(remaining.first.slokaCount, 23);
+      expect(remaining.first.startLine, 1);
+      expect(remaining.first.endLine, 23);
+    });
+
+    test('non-session addReader enforces unique adhyayamId and preserves legacy counters', () async {
+      await dataService.setCurrentLine('bhagavatam', 250);
+      await dataService.setCurrentParagraph('bhagavatam', 25);
+      await dataService.setCurrentChapter('bhagavatam', 12);
+
+      final r1 = Reader(
+        id: 'ns-r1',
+        name: 'Standalone Reader',
+        categoryId: 'A',
+        punchInTime: DateTime(2026, 12, 11, 8, 0),
+        startLine: 1,
+        endLine: 58,
+        startParagraph: 1,
+        endParagraph: 1,
+        startChapter: 7,
+        endChapter: 7,
+        bookId: 'bhagavatam',
+        dayNumber: 1,
+        adhyayamId: 's1_ch7',
+        skandhamName: 'Skandham I',
+        adhyayamNumber: 7,
+        slokaCount: 58,
+      );
+
+      await dataService.addReader(r1);
+
+      // Legacy counters must not be clobbered by Adhyayam assignment
+      expect(await dataService.getCurrentLine('bhagavatam'), 250);
+      expect(await dataService.getCurrentParagraph('bhagavatam'), 25);
+      expect(await dataService.getCurrentChapter('bhagavatam'), 12);
+
+      // Duplicate Adhyayam in non-session mode must throw ValidationException
+      await expectLater(
+        () => dataService.addReader(r1.copyWith(id: 'ns-dup')),
+        throwsA(isA<ValidationException>()),
+      );
+
+      // Deleting Adhyayam reader must also preserve legacy counters
+      await dataService.deleteReader('bhagavatam', 'ns-r1');
+      expect(await dataService.getCurrentLine('bhagavatam'), 250);
+      expect(await dataService.getCurrentParagraph('bhagavatam'), 25);
+      expect(await dataService.getCurrentChapter('bhagavatam'), 12);
+    });
+
+    test('ReaderCategory.fromJson preserves customized legacy line/chapter counts while upgrading old defaults', () {
+      final upgraded = ReaderCategory.fromJson({
+        'id': 'A',
+        'name': 'Category A',
+        'description': 'Old default',
+        'lineCount': 100,
+        'paragraphCount': 10,
+        'chapterCount': 5,
+      });
+      expect(upgraded.minLines, 50);
+      expect(upgraded.maxLines, isNull);
+      expect(upgraded.lineCount, 50);
+
+      final customLegacy = ReaderCategory.fromJson({
+        'id': 'A',
+        'name': 'Category A',
+        'description': 'Custom legacy',
+        'lineCount': 120,
+        'paragraphCount': 12,
+        'chapterCount': 6,
+      });
+      expect(customLegacy.lineCount, 120);
+      expect(customLegacy.paragraphCount, 12);
+      expect(customLegacy.chapterCount, 6);
+
+      // Reader.adhyayamLabel handles empty skandhamName cleanly
+      final r = Reader(
+        id: 'empty-sk',
+        name: 'Test',
+        categoryId: 'D',
+        punchInTime: DateTime(2026, 12, 11),
+        startLine: 1,
+        endLine: 20,
+        startParagraph: 1,
+        endParagraph: 1,
+        startChapter: 3,
+        endChapter: 3,
+        bookId: 'bhagavatam',
+        dayNumber: 1,
+        adhyayamId: 's1_ch3',
+        skandhamName: '',
+        adhyayamNumber: 3,
+        slokaCount: 20,
+      );
+      expect(r.adhyayamLabel, 'Adhyayam 3');
     });
   });
 }

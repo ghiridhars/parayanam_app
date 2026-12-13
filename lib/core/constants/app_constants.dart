@@ -17,23 +17,31 @@ class AppConstants {
   static const int defaultMaxChaptersPerDay = 50;
 
   // === Reader Category Defaults ===
-  /// Category A - High capacity readers
-  static const int categoryALines = 100;
+  /// Category A - High capacity readers (50+ lines/slokas)
+  static const int categoryALines = 50;
+  static const int categoryAMinLines = 50;
+  static const int? categoryAMaxLines = null;
   static const int categoryAParagraphs = 10;
-  static const int categoryAChapters = 5;
-  
-  /// Category B - Medium-high capacity readers
-  static const int categoryBLines = 70;
+  static const int categoryAChapters = 1;
+
+  /// Category B - Medium-high capacity readers (40-49 lines/slokas)
+  static const int categoryBLines = 45;
+  static const int categoryBMinLines = 40;
+  static const int categoryBMaxLines = 49;
   static const int categoryBParagraphs = 7;
-  static const int categoryBChapters = 3;
-  
-  /// Category C - Medium capacity readers
-  static const int categoryCLines = 50;
+  static const int categoryBChapters = 1;
+
+  /// Category C - Medium capacity readers (30-39 lines/slokas)
+  static const int categoryCLines = 35;
+  static const int categoryCMinLines = 30;
+  static const int categoryCMaxLines = 39;
   static const int categoryCParagraphs = 5;
-  static const int categoryCChapters = 2;
-  
-  /// Category D - Lower capacity readers
-  static const int categoryDLines = 30;
+  static const int categoryCChapters = 1;
+
+  /// Category D - Lower capacity readers (<30 lines/slokas, 1-29)
+  static const int categoryDLines = 25;
+  static const int categoryDMinLines = 1;
+  static const int categoryDMaxLines = 29;
   static const int categoryDParagraphs = 3;
   static const int categoryDChapters = 1;
 

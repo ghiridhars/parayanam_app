@@ -9,6 +9,7 @@ class ReadingSession {
   final String userProfileId;
   final List<String> readerIds; // IDs of readers in this session
   final String colorCode; // For calendar display
+  final bool includeMahatmyam;
 
   ReadingSession({
     required this.id,
@@ -19,6 +20,7 @@ class ReadingSession {
     required this.userProfileId,
     required this.readerIds,
     required this.colorCode,
+    this.includeMahatmyam = false,
   });
 
   static DateTime _dateOnlyUtc(DateTime date) =>
@@ -70,6 +72,7 @@ class ReadingSession {
     String? userProfileId,
     List<String>? readerIds,
     String? colorCode,
+    bool? includeMahatmyam,
   }) {
     return ReadingSession(
       id: id ?? this.id,
@@ -80,6 +83,7 @@ class ReadingSession {
       userProfileId: userProfileId ?? this.userProfileId,
       readerIds: readerIds ?? List<String>.from(this.readerIds),
       colorCode: colorCode ?? this.colorCode,
+      includeMahatmyam: includeMahatmyam ?? this.includeMahatmyam,
     );
   }
 
@@ -93,6 +97,7 @@ class ReadingSession {
       'userProfileId': userProfileId,
       'readerIds': readerIds,
       'colorCode': colorCode,
+      'includeMahatmyam': includeMahatmyam,
     };
   }
 
@@ -106,6 +111,7 @@ class ReadingSession {
       userProfileId: json['userProfileId'],
       readerIds: List<String>.from(json['readerIds']),
       colorCode: json['colorCode'],
+      includeMahatmyam: json['includeMahatmyam'] ?? false,
     );
   }
 

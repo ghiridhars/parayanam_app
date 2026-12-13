@@ -298,6 +298,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
               builder: (context) => CreateSessionScreen(
                 userProfile: widget.userProfile,
                 selectedBook: widget.selectedBook,
+                initialStartDate: _selectedDay,
               ),
             ),
           );

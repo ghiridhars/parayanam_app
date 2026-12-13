@@ -33,58 +33,41 @@ A Flutter application for managing reading assignments for religious texts like 
 ### 4. Create Session Screen ⭐ NEW
 - **Session Name**: Give each reading period a unique name (e.g., "Bhagavatam December 2025")
 - **Book Selection**: Choose which book for this session
-- **Date Range**: Set start and end dates for the reading period
+- **Date Range**: Set start and end dates for the reading period (auto-populated when creating a session from a selected calendar date)
 - **Color Selection**: Choose from 10 colors for calendar visualization
-- **Day Configuration**: Customize max lines for each day of this session
-- **Reader Categories**: Set specific line counts for categories A, B, C, D
-- All configurations saved separately per session
+- **Day Configuration**: Canonical 7-day Saptaham schedule for Bhagavatam (or custom limits for other books)
+- **Reader Categories (Read-Only Snapshot)**: Displays the active category sloka ranges configured in Profile & Settings and snapshots them with the created session
 - Each session maintains its own:
   - Day limits (7 days for Bhagavatam)
-  - Category settings
+  - Snapshotted category settings from creation time
   - Reader assignments
 
 ### 5. Profile & Settings Screen
 - User profile information display
 - **Default Day Configuration** for each book:
-  - Bhagavatam: 7 days
-  - Set default maximum **lines, paragraphs, and chapters** per day
-  - Default: 1000 lines, 100 paragraphs, and 50 chapters per day (all configurable)
-- **Default Reader Categories** per book:
-  - **Category A**: Readers who read more than 100 lines (default: 100 lines, 10 paragraphs)
-  - **Category B**: Readers who read 60-80 lines (default: 70 lines, 7 paragraphs)
-  - **Category C**: Readers who read 40-60 lines (default: 50 lines, 5 paragraphs)
-  - **Category D**: Readers who read less than 40 lines (default: 30 lines, 3 paragraphs)
+  - Bhagavatam: Canonical 7-day Saptaham schedule (**335 Adhyayams / 14,099 slokas**, with optional **6 Mahatmyam Adhyayams / 504 slokas** on Day 1)
+  - Other books: Configurable maximum **slokas, paragraphs, and chapters** per day
+- **Default Reader Categories** per book (Bhagavatam Saptaham sloka ranges — editable exclusively here):
+  - **Category A**: `50+ slokas`
+  - **Category B**: `40–49 slokas`
+  - **Category C**: `30–39 slokas`
+  - **Category D**: `<30 slokas`
 - Expandable sections for each book
-- Settings used as defaults for new sessions
+- Settings snapshotted into newly created sessions
 - Logout option
 
-### 6. Reader Assignment Screen
-- **Day tracking**: Shows current day (e.g., "Day 1 of 7")
-- **Day limit monitoring**: 
-  - Displays maximum **lines, paragraphs, and chapters** allowed for current day
-  - **Triple progress bars** showing usage for lines, paragraphs, and chapters
-  - Auto-prompt to move to next day when any limit is reached
-- Add readers with name and category selection
-- Quick access to category settings via settings icon
-- **Triple assignment system**:
-  - **Line assignment**: Current line number (continues from last reader)
-  - **Paragraph assignment**: Current paragraph number (continues from last reader)
-  - **Chapter assignment**: Current chapter number (continues from last reader)
-  - All three tracked separately and assigned based on selected category
-  - Punch-in time (automatically recorded)
-  - Day limits for lines, paragraphs, and chapters (warns when approaching any limit)
-- View all assigned readers with:
-  - Name and category
-  - Assigned **line range** (start to end) with total lines
-  - Assigned **paragraph range** (start to end) with total paragraphs
-  - Assigned **chapter range** (start to end) with total chapters
-  - Punch-in time and date
-- **Delete individual readers**: 
-  - Click the delete icon on any reader card
-  - Confirmation dialog before deletion
-  - Automatically recalculates positions for remaining readers
-  - Updates current line and paragraph counters
-- Clear all readers option (resets to Day 1, Line 1, Paragraph 1)
+### 6. Reader Assignment Screen & CSV Export
+- **Canonical Bhagavatam Saptaham assignment**:
+  - Atomic **1 Reader = 1 Adhyayam** assignment with reading-order schedule and large legible typography
+  - **Auto-suggestion**: Pick a reader capacity (`A`, `B`, `C`, `D`) to auto-suggest the first available matching Adhyayam (with nearest-sloka fallback if exhausted and manual override)
+  - **Quick assign**: Tap any open Adhyayam row to assign a reader directly with its derived category pre-selected
+  - **Responsive layout**: Two-pane layout on desktop/tablet (`>=900px`) and single-column list + `Add Reader` sheet on mobile (`<900px`) with `All / Open / Assigned` filter chips
+  - **Non-shifting delete**: Removing a reader frees only that Adhyayam without altering any other reader's assignment
+- **Day-Wise & Full-Session CSV Export**:
+  - Export any individual day or all 7 days to RFC 4180 UTF-8 (with BOM) CSV across mobile, desktop, and web (`Session Name`, `Book`, `Day`, `Date`, `Reading Order`, `Skandham`, `Adhyayam`, `Slokas`, `Adhyayam Category`, `Assignment Status`, `Reader Name`, `Reader Category`, `Assigned At`)
+- **Legacy counter mode** (non-canonical books):
+  - Tracks slokas, paragraphs, and chapters sequentially across days with progress bars and recalculating deletes
+- Clear all readers option
 
 ## How to Use
 

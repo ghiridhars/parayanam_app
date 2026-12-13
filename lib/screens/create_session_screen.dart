@@ -3,23 +3,28 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../core/constants/app_constants.dart';
+import '../core/theme/category_colors.dart';
+import '../core/utils/app_logger.dart';
 import '../models/reading_session.dart';
 import '../models/book.dart';
 import '../models/user_profile.dart';
 import '../models/reader_category.dart';
 import '../models/day_configuration.dart';
+import '../models/bhagavatam_schedule.dart';
 import '../services/data_service.dart';
 
 class CreateSessionScreen extends StatefulWidget {
   final UserProfile userProfile;
   final Book? selectedBook;
   final ReadingSession? editSession;
+  final DateTime? initialStartDate;
 
   const CreateSessionScreen({
     super.key,
     required this.userProfile,
     this.selectedBook,
     this.editSession,
+    this.initialStartDate,
   });
 
   @override
@@ -35,17 +40,20 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
   DateTime? _startDate;
   DateTime? _endDate;
   String _selectedColor = ReadingSession.availableColors[0];
-  
+  bool _includeMahatmyam = false;
+  bool _hasAssignedMahatmyamReaders = false;
+
   List<ReaderCategory> _categories = [];
   List<DayConfiguration> _dayConfigs = [];
-  final Map<String, TextEditingController> _categoryLineControllers = {};
-  final Map<String, TextEditingController> _categoryParagraphControllers = {};
-  final Map<String, TextEditingController> _categoryChapterControllers = {};
   final Map<int, TextEditingController> _dayConfigLineControllers = {};
   final Map<int, TextEditingController> _dayConfigParagraphControllers = {};
   final Map<int, TextEditingController> _dayConfigChapterControllers = {};
-  
+
   bool _isLoading = false;
+
+  bool get _isCanonicalBook =>
+      _selectedBookId != null &&
+      BhagavatamSchedule.isCanonicalBook(_selectedBookId!);
 
   @override
   void initState() {
@@ -57,10 +65,25 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
       _startDate = _dateOnlyLocal(widget.editSession!.startDate);
       _endDate = _dateOnlyLocal(widget.editSession!.endDate);
       _selectedColor = widget.editSession!.colorCode;
+      _includeMahatmyam = widget.editSession!.includeMahatmyam;
+      _isLoading = true;
       _loadDefaults();
-    } else if (widget.selectedBook != null) {
-      _selectedBookId = widget.selectedBook!.id;
-      _loadDefaults();
+    } else {
+      if (widget.initialStartDate != null) {
+        _startDate = _dateOnlyLocal(widget.initialStartDate!);
+      }
+      if (widget.selectedBook != null) {
+        _selectedBookId = widget.selectedBook!.id;
+        if (_startDate != null) {
+          _endDate = DateTime(
+            _startDate!.year,
+            _startDate!.month,
+            _startDate!.day + widget.selectedBook!.totalDays - 1,
+          );
+        }
+        _isLoading = true;
+        _loadDefaults();
+      }
     }
   }
 
@@ -80,23 +103,9 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
     );
   }
 
-  Color _parseColor(String colorCode) {
-    final normalized = colorCode.trim().replaceFirst('#', '');
-    final hex = normalized.length == 6 ? 'FF$normalized' : normalized;
-    final parsed = int.tryParse(hex, radix: 16);
-    return parsed != null ? Color(parsed) : Colors.deepPurple;
-  }
+  Color _parseColor(String colorCode) => CategoryColors.parseHex(colorCode);
 
   void _disposeConfigControllers() {
-    for (var controller in _categoryLineControllers.values) {
-      controller.dispose();
-    }
-    for (var controller in _categoryParagraphControllers.values) {
-      controller.dispose();
-    }
-    for (var controller in _categoryChapterControllers.values) {
-      controller.dispose();
-    }
     for (var controller in _dayConfigLineControllers.values) {
       controller.dispose();
     }
@@ -106,9 +115,6 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
     for (var controller in _dayConfigChapterControllers.values) {
       controller.dispose();
     }
-    _categoryLineControllers.clear();
-    _categoryParagraphControllers.clear();
-    _categoryChapterControllers.clear();
     _dayConfigLineControllers.clear();
     _dayConfigParagraphControllers.clear();
     _dayConfigChapterControllers.clear();
@@ -117,64 +123,85 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
   Future<void> _loadDefaults() async {
     if (_selectedBookId == null) return;
 
-    final book = _resolveBook(_selectedBookId!);
-
-    // Load session-specific config if editing, otherwise load book defaults
-    List<ReaderCategory> categories;
-    List<DayConfiguration> dayConfigs;
-
-    if (widget.editSession != null) {
-      // Editing existing session - load session-specific config
-      categories = await _dataService.loadSessionCategories(widget.editSession!.id)
-          ?? await _dataService.loadCategories(_selectedBookId!);
-      dayConfigs = await _dataService.loadSessionDayConfig(widget.editSession!.id)
-          ?? await _dataService.loadDayConfigurations(_selectedBookId!, book.totalDays);
-    } else {
-      // Creating new session - load book defaults
-      categories = await _dataService.loadCategories(_selectedBookId!);
-      dayConfigs = await _dataService.loadDayConfigurations(_selectedBookId!, book.totalDays);
+    if (!_isLoading && mounted) {
+      setState(() => _isLoading = true);
     }
 
-    if (!mounted) return;
+    try {
+      final book = _resolveBook(_selectedBookId!);
 
-    _disposeConfigControllers();
+      // Load session-specific config if editing, otherwise load book defaults
+      List<ReaderCategory> categories;
+      List<DayConfiguration> dayConfigs;
 
-    // Initialize controllers
-    for (var category in categories) {
-      _categoryLineControllers[category.id] = TextEditingController(
-        text: category.lineCount.toString(),
-      );
-      _categoryParagraphControllers[category.id] = TextEditingController(
-        text: category.paragraphCount.toString(),
-      );
-      _categoryChapterControllers[category.id] = TextEditingController(
-        text: category.chapterCount.toString(),
-      );
-    }
-
-    for (var dayConfig in dayConfigs) {
-      _dayConfigLineControllers[dayConfig.dayNumber] = TextEditingController(
-        text: dayConfig.maxLines.toString(),
-      );
-      _dayConfigParagraphControllers[dayConfig.dayNumber] = TextEditingController(
-        text: dayConfig.maxParagraphs.toString(),
-      );
-      _dayConfigChapterControllers[dayConfig.dayNumber] = TextEditingController(
-        text: dayConfig.maxChapters.toString(),
-      );
-    }
-
-    setState(() {
-      _categories = categories;
-      _dayConfigs = dayConfigs;
-      if (widget.editSession == null && _startDate != null) {
-        _endDate = DateTime(
-          _startDate!.year,
-          _startDate!.month,
-          _startDate!.day + book.totalDays - 1,
+      bool hasMahatmyamReaders = false;
+      if (widget.editSession != null) {
+        // Editing existing session - load session-specific config
+        categories =
+            await _dataService.loadSessionCategories(widget.editSession!.id) ??
+                await _dataService.loadCategories(_selectedBookId!);
+        dayConfigs =
+            await _dataService.loadSessionDayConfig(widget.editSession!.id) ??
+                await _dataService.loadDayConfigurations(
+                  _selectedBookId!,
+                  book.totalDays,
+                );
+        final existingReaders =
+            await _dataService.loadSessionReaders(widget.editSession!.id);
+        hasMahatmyamReaders = existingReaders.any(
+          (r) => BhagavatamSchedule.isMahatmyamAdhyayamId(r.adhyayamId),
+        );
+      } else {
+        // Creating new session - load book defaults
+        categories = await _dataService.loadCategories(_selectedBookId!);
+        dayConfigs = await _dataService.loadDayConfigurations(
+          _selectedBookId!,
+          book.totalDays,
         );
       }
-    });
+
+      if (!mounted) return;
+
+      _disposeConfigControllers();
+
+      for (var dayConfig in dayConfigs) {
+        _dayConfigLineControllers[dayConfig.dayNumber] = TextEditingController(
+          text: dayConfig.maxLines.toString(),
+        );
+        _dayConfigParagraphControllers[dayConfig.dayNumber] =
+            TextEditingController(
+          text: dayConfig.maxParagraphs.toString(),
+        );
+        _dayConfigChapterControllers[dayConfig.dayNumber] =
+            TextEditingController(
+          text: dayConfig.maxChapters.toString(),
+        );
+      }
+
+      setState(() {
+        _categories = categories;
+        _dayConfigs = dayConfigs;
+        _hasAssignedMahatmyamReaders = hasMahatmyamReaders;
+        if (widget.editSession == null && _startDate != null) {
+          _endDate = DateTime(
+            _startDate!.year,
+            _startDate!.month,
+            _startDate!.day + book.totalDays - 1,
+          );
+        }
+        _isLoading = false;
+      });
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to load session defaults', e, stackTrace);
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to load defaults: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   Future<void> _createSession() async {
@@ -250,47 +277,61 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
       return;
     }
 
-    // Validate and update categories with positive integers
-    for (var category in _categories) {
-      final lines = int.tryParse(_categoryLineControllers[category.id]?.text ?? '');
-      final paragraphs = int.tryParse(_categoryParagraphControllers[category.id]?.text ?? '');
-      final chapters = int.tryParse(_categoryChapterControllers[category.id]?.text ?? '');
-      if (lines == null || lines < 1 ||
-          paragraphs == null || paragraphs < 1 ||
-          chapters == null || chapters < 1) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Category ${category.id} values must be at least 1'),
-            backgroundColor: Colors.red,
+    // Validate day configs atomically; reader categories are snapshotted read-only from Profile & Settings
+    final List<DayConfiguration> validatedDayConfigs;
+
+    if (_isCanonicalBook) {
+      final schedule = BhagavatamSchedule.getSchedule(
+        includeMahatmyam: _includeMahatmyam,
+      );
+      validatedDayConfigs = schedule
+          .map(
+            (day) => DayConfiguration(
+              dayNumber: day.dayNumber,
+              maxLines: day.totalSlokas,
+              maxParagraphs: day.totalAdhyayams,
+              maxChapters: day.totalAdhyayams,
+            ),
+          )
+          .toList();
+    } else {
+      validatedDayConfigs = [];
+      for (var dayConfig in _dayConfigs) {
+        final maxLines = int.tryParse(
+          _dayConfigLineControllers[dayConfig.dayNumber]?.text ?? '',
+        );
+        final maxParagraphs = int.tryParse(
+          _dayConfigParagraphControllers[dayConfig.dayNumber]?.text ?? '',
+        );
+        final maxChapters = int.tryParse(
+          _dayConfigChapterControllers[dayConfig.dayNumber]?.text ?? '',
+        );
+        if (maxLines == null ||
+            maxLines < 1 ||
+            maxParagraphs == null ||
+            maxParagraphs < 1 ||
+            maxChapters == null ||
+            maxChapters < 1) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Day ${dayConfig.dayNumber} limits must be at least 1'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          return;
+        }
+        validatedDayConfigs.add(
+          DayConfiguration(
+            dayNumber: dayConfig.dayNumber,
+            maxLines: maxLines,
+            maxParagraphs: maxParagraphs,
+            maxChapters: maxChapters,
           ),
         );
-        return;
       }
-      category.lineCount = lines;
-      category.paragraphCount = paragraphs;
-      category.chapterCount = chapters;
     }
 
-    // Validate and update day configs with positive integers
-    for (var dayConfig in _dayConfigs) {
-      final maxLines = int.tryParse(_dayConfigLineControllers[dayConfig.dayNumber]?.text ?? '');
-      final maxParagraphs = int.tryParse(_dayConfigParagraphControllers[dayConfig.dayNumber]?.text ?? '');
-      final maxChapters = int.tryParse(_dayConfigChapterControllers[dayConfig.dayNumber]?.text ?? '');
-      if (maxLines == null || maxLines < 1 ||
-          maxParagraphs == null || maxParagraphs < 1 ||
-          maxChapters == null || maxChapters < 1) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Day ${dayConfig.dayNumber} limits must be at least 1'),
-            backgroundColor: Colors.red,
-          ),
-        );
-        return;
-      }
-      dayConfig.maxLines = maxLines;
-      dayConfig.maxParagraphs = maxParagraphs;
-      dayConfig.maxChapters = maxChapters;
-    }
+    _dayConfigs = validatedDayConfigs;
 
     setState(() => _isLoading = true);
 
@@ -304,6 +345,7 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
         userProfileId: widget.userProfile.id,
         readerIds: widget.editSession?.readerIds ?? [],
         colorCode: _selectedColor,
+        includeMahatmyam: _isCanonicalBook ? _includeMahatmyam : false,
       );
 
       await _dataService.saveReadingSession(session);
@@ -369,25 +411,40 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
                   ),
                   const SizedBox(height: 16),
                   
-                  // Book Selection
-                  DropdownButtonFormField<String>(
-                    initialValue: _selectedBookId,
-                    decoration: const InputDecoration(
-                      labelText: 'Select Book',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.book),
-                    ),
-                    items: Book.getActiveBooks().map((book) {
-                      return DropdownMenuItem(
-                        value: book.id,
-                        child: Text(book.displayName),
+                  // Book Selection (locked when editing an existing session)
+                  Builder(
+                    builder: (context) {
+                      final selectableBooks = List<Book>.from(
+                        Book.getActiveBooks(),
                       );
-                    }).toList(),
-                    onChanged: (value) {
-                      setState(() {
-                        _selectedBookId = value;
-                      });
-                      _loadDefaults();
+                      if (_selectedBookId != null &&
+                          !selectableBooks.any((b) => b.id == _selectedBookId)) {
+                        selectableBooks.add(_resolveBook(_selectedBookId!));
+                      }
+                      return DropdownButtonFormField<String>(
+                        initialValue: _selectedBookId,
+                        decoration: InputDecoration(
+                          labelText: widget.editSession != null
+                              ? 'Book (locked while editing)'
+                              : 'Select Book',
+                          border: const OutlineInputBorder(),
+                          prefixIcon: const Icon(Icons.book),
+                        ),
+                        items: selectableBooks.map((book) {
+                          return DropdownMenuItem(
+                            value: book.id,
+                            child: Text(book.displayName),
+                          );
+                        }).toList(),
+                        onChanged: widget.editSession != null
+                            ? null
+                            : (value) {
+                                setState(() {
+                                  _selectedBookId = value;
+                                });
+                                _loadDefaults();
+                              },
+                      );
                     },
                   ),
                   const SizedBox(height: 16),
@@ -522,109 +579,257 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
                     const SizedBox(height: 24),
                     const Divider(),
                     const SizedBox(height: 16),
-                    
-                    // Day Configuration
-                    const Text(
-                      'Day Configuration',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Set maximum lines, paragraphs, and chapters for each day',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    ..._dayConfigs.map((dayConfig) {
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Row(
-                          children: [
-                            Container(
-                              constraints: const BoxConstraints(
-                                minWidth: 56,
-                                minHeight: 56,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _parseColor(_selectedColor).withAlpha(51),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const Text(
-                                    'Day',
-                                    style: TextStyle(fontSize: 10),
+
+                    if (_isCanonicalBook) ...[
+                      Card(
+                        elevation: 1,
+                        margin: const EdgeInsets.only(bottom: 16),
+                        child: SwitchListTile(
+                          title: const Text(
+                            'Include Mahatmyam',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          subtitle: Text(
+                            'Prepends ${BhagavatamSchedule.mahatmyamAdhyayamCount} Mahatmyam Adhyayams (${BhagavatamSchedule.mahatmyamSlokaCount} slokas) to Day 1',
+                          ),
+                          value: _includeMahatmyam,
+                          onChanged: (value) {
+                            if (!value && _hasAssignedMahatmyamReaders) {
+                              ScaffoldMessenger.of(context)
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Cannot disable Mahatmyam while Mahatmyam readers are assigned.',
+                                    ),
+                                    backgroundColor: Colors.orange,
                                   ),
-                                  Text(
-                                    '${dayConfig.dayNumber}',
-                                    style: const TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.bold,
+                                );
+                              return;
+                            }
+                            setState(() => _includeMahatmyam = value);
+                          },
+                        ),
+                      ),
+                      const Text(
+                        'Saptaham 7-Day Schedule',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${BhagavatamSchedule.totalAdhyayams(includeMahatmyam: _includeMahatmyam)} Adhyayams • '
+                        '${NumberFormat('#,###').format(BhagavatamSchedule.totalSlokas(includeMahatmyam: _includeMahatmyam))} slokas '
+                        '${_includeMahatmyam ? '(includes Mahatmyam on Day 1)' : 'across 7 days (1 Reader = 1 Adhyayam)'}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      ...BhagavatamSchedule.getSchedule(
+                        includeMahatmyam: _includeMahatmyam,
+                      ).map((day) {
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          elevation: 1,
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  constraints: const BoxConstraints(
+                                    minWidth: 52,
+                                    minHeight: 52,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: _parseColor(_selectedColor).withAlpha(51),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      const Text(
+                                        'Day',
+                                        style: TextStyle(fontSize: 10),
+                                      ),
+                                      Text(
+                                        '${day.dayNumber}',
+                                        style: const TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        day.milestoneTitle,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        day.skandhamSummary,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.grey.shade700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        '${day.totalAdhyayams} Adhyayams • ${day.totalSlokas} slokas',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Theme.of(context).colorScheme.primary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                    ] else ...[
+                      // Day Configuration (generic books)
+                      const Text(
+                        'Day Configuration',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Set maximum slokas, paragraphs, and chapters for each day',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      ..._dayConfigs.map((dayConfig) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Row(
+                            children: [
+                              Container(
+                                constraints: const BoxConstraints(
+                                  minWidth: 56,
+                                  minHeight: 56,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _parseColor(_selectedColor).withAlpha(51),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Text(
+                                      'Day',
+                                      style: TextStyle(fontSize: 10),
+                                    ),
+                                    Text(
+                                      '${dayConfig.dayNumber}',
+                                      style: const TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: TextField(
+                                  controller:
+                                      _dayConfigLineControllers[dayConfig.dayNumber],
+                                  decoration: const InputDecoration(
+                                    labelText: 'Max Slokas',
+                                    border: OutlineInputBorder(),
+                                    contentPadding: EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 8,
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextField(
-                                controller: _dayConfigLineControllers[dayConfig.dayNumber],
-                                decoration: const InputDecoration(
-                                  labelText: 'Max Lines',
-                                  border: OutlineInputBorder(),
-                                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
                                 ),
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextField(
-                                controller: _dayConfigParagraphControllers[dayConfig.dayNumber],
-                                decoration: const InputDecoration(
-                                  labelText: 'Max ¶',
-                                  border: OutlineInputBorder(),
-                                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: TextField(
+                                  controller:
+                                      _dayConfigParagraphControllers[dayConfig.dayNumber],
+                                  decoration: const InputDecoration(
+                                    labelText: 'Max ¶',
+                                    border: OutlineInputBorder(),
+                                    contentPadding: EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 8,
+                                    ),
+                                  ),
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
                                 ),
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextField(
-                                controller: _dayConfigChapterControllers[dayConfig.dayNumber],
-                                decoration: const InputDecoration(
-                                  labelText: 'Max Ch',
-                                  border: OutlineInputBorder(),
-                                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: TextField(
+                                  controller:
+                                      _dayConfigChapterControllers[dayConfig.dayNumber],
+                                  decoration: const InputDecoration(
+                                    labelText: 'Max Ch',
+                                    border: OutlineInputBorder(),
+                                    contentPadding: EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 8,
+                                    ),
+                                  ),
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
                                 ),
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                               ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
-                    
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+
                     const SizedBox(height: 16),
                     const Divider(),
                     const SizedBox(height: 16),
-                    
-                    // Reader Categories
+
+                    // Reader Categories (read-only snapshot from Profile & Settings)
                     const Text(
                       'Reader Categories',
                       style: TextStyle(
@@ -632,102 +837,74 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Set lines, paragraphs, and chapters for each category',
-                      style: TextStyle(
+                    const SizedBox(height: 6),
+                    Text(
+                      widget.editSession != null
+                          ? 'Session categories are fixed from when the session was created. Edit defaults for new sessions in Profile & Settings (top-right user icon).'
+                          : 'Reader categories are configured from Profile & Settings (top-right user icon) and saved with this session.',
+                      style: const TextStyle(
                         fontSize: 12,
                         color: Colors.grey,
                       ),
                     ),
                     const SizedBox(height: 12),
-                    ..._categories.map((category) {
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        elevation: 1,
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
+                    Card(
+                      key: const Key('readonly_categories_summary'),
+                      elevation: 1,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: _categories.map((category) {
+                            final color = _getCategoryColor(category.id);
+                            final label = _isCanonicalBook
+                                ? category.rangeLabel
+                                : '${category.lineCount} slokas, ${category.paragraphCount}¶, ${category.chapterCount}Ch';
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: color.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: color.withValues(alpha: 0.45),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
                                   CircleAvatar(
-                                    backgroundColor: _getCategoryColor(category.id),
+                                    radius: 12,
+                                    backgroundColor: color,
                                     child: Text(
                                       category.id,
                                       style: const TextStyle(
                                         color: Colors.white,
+                                        fontSize: 12,
                                         fontWeight: FontWeight.bold,
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          category.name,
-                                          style: const TextStyle(fontWeight: FontWeight.bold),
-                                        ),
-                                        Text(
-                                          category.description,
-                                          style: const TextStyle(fontSize: 12, color: Colors.grey),
-                                        ),
-                                      ],
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      label,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _categoryLineControllers[category.id],
-                                      decoration: const InputDecoration(
-                                        labelText: 'Lines',
-                                        border: OutlineInputBorder(),
-                                        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                                      ),
-                                      keyboardType: TextInputType.number,
-                                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _categoryParagraphControllers[category.id],
-                                      decoration: const InputDecoration(
-                                        labelText: '¶',
-                                        border: OutlineInputBorder(),
-                                        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                                      ),
-                                      keyboardType: TextInputType.number,
-                                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _categoryChapterControllers[category.id],
-                                      decoration: const InputDecoration(
-                                        labelText: 'Ch',
-                                        border: OutlineInputBorder(),
-                                        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                                      ),
-                                      keyboardType: TextInputType.number,
-                                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
+                            );
+                          }).toList(),
                         ),
-                      );
-                    }),
+                      ),
+                    ),
                   ],
                   
                   const SizedBox(height: 32),
@@ -749,18 +926,6 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
     );
   }
 
-  Color _getCategoryColor(String categoryId) {
-    switch (categoryId) {
-      case 'A':
-        return Colors.green;
-      case 'B':
-        return Colors.blue;
-      case 'C':
-        return Colors.orange;
-      case 'D':
-        return Colors.red;
-      default:
-        return Colors.grey;
-    }
-  }
+  Color _getCategoryColor(String categoryId) =>
+      CategoryColors.forId(categoryId);
 }

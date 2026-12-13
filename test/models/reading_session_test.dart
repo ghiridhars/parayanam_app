@@ -234,5 +234,23 @@ void main() {
         true,
       );
     });
+
+    test('includeMahatmyam defaults to false and round-trips through JSON', () {
+      final defaultSession = ReadingSession.fromJson({
+        'id': 'legacy-1',
+        'name': 'Legacy Session',
+        'bookId': 'bhagavatam',
+        'startDate': '2026-12-11T00:00:00.000',
+        'endDate': '2026-12-17T00:00:00.000',
+        'userProfileId': 'demo@example.com',
+        'readerIds': [],
+        'colorCode': '#FF6B6B',
+      });
+      expect(defaultSession.includeMahatmyam, isFalse);
+
+      final withMahatmyam = defaultSession.copyWith(includeMahatmyam: true);
+      final restored = ReadingSession.fromJson(withMahatmyam.toJson());
+      expect(restored.includeMahatmyam, isTrue);
+    });
   });
 }

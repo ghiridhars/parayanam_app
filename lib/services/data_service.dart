@@ -237,19 +237,32 @@ class DataService {
     }
   }
 
-  // Add a new reader and update current line, paragraph, and chapter
+  void _assertUniqueAdhyayam(List<Reader> existing, Reader candidate) {
+    if (candidate.hasAdhyayamAssignment &&
+        existing.any((r) => r.adhyayamId == candidate.adhyayamId)) {
+      throw ValidationException(
+        '${candidate.adhyayamLabel} is already assigned to another reader',
+      );
+    }
+  }
+
+  // Add a new reader and update current line, paragraph, and chapter for legacy readers
   Future<void> addReader(Reader reader) async {
     final readers = await loadReaders(reader.bookId);
+    _assertUniqueAdhyayam(readers, reader);
     readers.add(reader);
     await saveReaders(reader.bookId, readers);
-    await setCurrentLine(reader.bookId, reader.endLine + 1);
-    await setCurrentParagraph(reader.bookId, reader.endParagraph + 1);
-    // Set current chapter to the next after the last assigned
-    await setCurrentChapter(reader.bookId, reader.endChapter + 1);
+    if (!reader.hasAdhyayamAssignment) {
+      await setCurrentLine(reader.bookId, reader.endLine + 1);
+      await setCurrentParagraph(reader.bookId, reader.endParagraph + 1);
+      // Set current chapter to the next after the last assigned
+      await setCurrentChapter(reader.bookId, reader.endChapter + 1);
+    }
   }
 
   /// Recalculates contiguous line, paragraph, and chapter positions across days
-  /// while preserving relative reader order within each day.
+  /// for legacy counter-based readers while preserving relative reader order
+  /// within each day. Readers assigned to an atomic Adhyayam are preserved as-is.
   static List<Reader> recalculateReaderPositions(List<Reader> readers) {
     if (readers.isEmpty) return [];
 
@@ -267,6 +280,11 @@ class DataService {
 
     for (final entry in indexed) {
       final r = entry.value;
+      if (r.hasAdhyayamAssignment) {
+        updated.add(r);
+        continue;
+      }
+
       final lineCount = r.totalLines;
       final paragraphCount = r.totalParagraphs;
       final chapterCount = r.totalChapters;
@@ -306,20 +324,23 @@ class DataService {
       return; // Reader not found
     }
 
-    readers.removeAt(readerIndex);
+    final removed = readers.removeAt(readerIndex);
     final recalculated = recalculateReaderPositions(readers);
     await saveReaders(bookId, recalculated);
 
-    // Update current line, paragraph, and chapter to the last reader's end + 1
-    if (recalculated.isEmpty) {
-      await setCurrentLine(bookId, 1);
-      await setCurrentParagraph(bookId, 1);
-      await setCurrentChapter(bookId, 1);
-    } else {
-      final lastReader = recalculated.last;
-      await setCurrentLine(bookId, lastReader.endLine + 1);
-      await setCurrentParagraph(bookId, lastReader.endParagraph + 1);
-      await setCurrentChapter(bookId, lastReader.endChapter + 1);
+    // Update current line, paragraph, and chapter only when a legacy reader was removed
+    if (!removed.hasAdhyayamAssignment) {
+      final lastLegacyReader =
+          recalculated.where((r) => !r.hasAdhyayamAssignment).lastOrNull;
+      if (lastLegacyReader == null) {
+        await setCurrentLine(bookId, 1);
+        await setCurrentParagraph(bookId, 1);
+        await setCurrentChapter(bookId, 1);
+      } else {
+        await setCurrentLine(bookId, lastLegacyReader.endLine + 1);
+        await setCurrentParagraph(bookId, lastLegacyReader.endParagraph + 1);
+        await setCurrentChapter(bookId, lastLegacyReader.endChapter + 1);
+      }
     }
   }
 
@@ -397,7 +418,9 @@ class DataService {
     Reader reader, {
     required int totalDays,
   }) async {
+    AppLogger.data('Adding', 'reader to session ${session.id}', reader.name);
     final readers = await loadSessionReaders(session.id);
+    _assertUniqueAdhyayam(readers, reader);
     readers.add(reader.copyWith(sessionId: session.id));
     await saveSessionReaders(session.id, readers);
     return _syncSessionReaderMetadata(session, readers, totalDays);
@@ -408,6 +431,7 @@ class DataService {
     String readerId, {
     required int totalDays,
   }) async {
+    AppLogger.data('Deleting', 'reader $readerId from session', session.id);
     final readers = await loadSessionReaders(session.id);
     final readerIndex = readers.indexWhere((r) => r.id == readerId);
     if (readerIndex == -1) {

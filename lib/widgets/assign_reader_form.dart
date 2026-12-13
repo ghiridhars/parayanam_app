@@ -1,0 +1,463 @@
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import '../core/theme/category_colors.dart';
+import '../core/utils/validators.dart';
+import '../models/bhagavatam_schedule.dart';
+import '../models/reader_category.dart';
+
+/// Self-contained "Add Reader" form for canonical Saptaham days.
+///
+/// Flow: reader name -> category chip -> auto-suggested Adhyayam (with
+/// optional manual override) -> assign.
+class AssignReaderForm extends StatefulWidget {
+  final List<ReaderCategory> categories;
+  final List<AdhyayamEntry> unassigned;
+  final int currentDay;
+  final int totalDays;
+  final Color Function(String categoryId)? categoryColor;
+
+  /// Saves the assignment and returns `null` on success or an error message on failure.
+  final Future<String?> Function(
+    String name,
+    ReaderCategory category,
+    AdhyayamEntry entry,
+  ) onSubmit;
+
+  /// Notifies the parent about the currently suggested/selected Adhyayam id
+  /// so it can highlight the matching row.
+  final ValueChanged<String?>? onSelectedAdhyayamChanged;
+  final VoidCallback? onGoToNextDay;
+
+  const AssignReaderForm({
+    super.key,
+    required this.categories,
+    required this.unassigned,
+    required this.currentDay,
+    required this.totalDays,
+    required this.onSubmit,
+    this.categoryColor,
+    this.onSelectedAdhyayamChanged,
+    this.onGoToNextDay,
+  });
+
+  @override
+  State<AssignReaderForm> createState() => _AssignReaderFormState();
+}
+
+class _AssignReaderFormState extends State<AssignReaderForm> {
+  final TextEditingController _nameController = TextEditingController();
+  String? _selectedCategoryId;
+  String? _selectedAdhyayamId;
+  bool _isManualOverride = false;
+  AdhyayamSuggestion? _suggestion;
+  String? _errorText;
+  bool _isSubmitting = false;
+
+  ReaderCategory? get _selectedCategory {
+    for (final c in widget.categories) {
+      if (c.id == _selectedCategoryId) return c;
+    }
+    return null;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant AssignReaderForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previousId = _selectedAdhyayamId;
+
+    final category = _selectedCategory;
+    if (category == null) {
+      _selectedCategoryId = null;
+      _selectedAdhyayamId = null;
+      _isManualOverride = false;
+      _suggestion = null;
+    } else {
+      final stillValid =
+          widget.unassigned.any((a) => a.id == _selectedAdhyayamId);
+      if (!stillValid && _selectedAdhyayamId != null) {
+        _selectedAdhyayamId = null;
+        _isManualOverride = false;
+      }
+
+      _suggestion = BhagavatamSchedule.suggestAdhyayam(
+        unassigned: widget.unassigned,
+        category: category,
+      );
+      if (!_isManualOverride) {
+        _selectedAdhyayamId = _suggestion?.adhyayam.id;
+      } else if (_selectedAdhyayamId == _suggestion?.adhyayam.id) {
+        _isManualOverride = false;
+      }
+    }
+
+    if (_selectedAdhyayamId != previousId) {
+      _notifyParentLater();
+    }
+  }
+
+  void _notifyParentLater() {
+    if (widget.onSelectedAdhyayamChanged == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onSelectedAdhyayamChanged?.call(_selectedAdhyayamId);
+    });
+  }
+
+  int _remainingFor(ReaderCategory category) => widget.unassigned
+      .where((a) => category.matchesSlokaCount(a.slokaCount))
+      .length;
+
+  void _selectCategory(ReaderCategory category) {
+    final suggestion = BhagavatamSchedule.suggestAdhyayam(
+      unassigned: widget.unassigned,
+      category: category,
+    );
+    setState(() {
+      _selectedCategoryId = category.id;
+      _suggestion = suggestion;
+      _selectedAdhyayamId = suggestion?.adhyayam.id;
+      _isManualOverride = false;
+      _errorText = null;
+    });
+    widget.onSelectedAdhyayamChanged?.call(_selectedAdhyayamId);
+  }
+
+  Future<void> _submit() async {
+    final name = _nameController.text.trim();
+    String? error = Validators.readerName(name);
+    if (error == null && _selectedCategory == null) {
+      error = 'Please select a category';
+    } else if (error == null && _selectedAdhyayamId == null) {
+      error = 'Please select an Adhyayam to assign';
+    }
+
+    if (error != null) {
+      setState(() => _errorText = error);
+      return;
+    }
+
+    final entry = widget.unassigned
+        .where((a) => a.id == _selectedAdhyayamId)
+        .firstOrNull;
+    if (entry == null) {
+      setState(() => _errorText = 'Selected Adhyayam is no longer available');
+      return;
+    }
+
+    setState(() {
+      _errorText = null;
+      _isSubmitting = true;
+    });
+    final submitError = await widget.onSubmit(name, _selectedCategory!, entry);
+    if (!mounted) return;
+    setState(() {
+      _isSubmitting = false;
+      if (submitError == null) {
+        _nameController.clear();
+        _selectedCategoryId = null;
+        _selectedAdhyayamId = null;
+        _suggestion = null;
+        _isManualOverride = false;
+        _errorText = null;
+      } else {
+        _errorText = submitError;
+      }
+    });
+    if (submitError == null) {
+      widget.onSelectedAdhyayamChanged?.call(null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorFor = widget.categoryColor ?? CategoryColors.forId;
+
+    if (widget.unassigned.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.green.shade50,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.green.shade300),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.check_circle, color: Colors.green.shade700, size: 28),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'All Adhyayams for Day ${widget.currentDay} have been assigned!',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.green.shade900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (widget.currentDay < widget.totalDays &&
+                widget.onGoToNextDay != null) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: widget.onGoToNextDay,
+                icon: const Icon(Icons.arrow_forward),
+                label: Text(
+                  'Go to Day ${widget.currentDay + 1}',
+                  style: const TextStyle(fontSize: 18),
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    final effectiveAdhyayamId =
+        widget.unassigned.any((a) => a.id == _selectedAdhyayamId)
+            ? _selectedAdhyayamId
+            : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          key: const Key('assign_reader_name_field'),
+          controller: _nameController,
+          style: const TextStyle(fontSize: 18),
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            labelText: 'Reader Name',
+            labelStyle: TextStyle(fontSize: 16),
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.person),
+          ),
+          onChanged: (_) {
+            if (_errorText != null) {
+              setState(() => _errorText = null);
+            }
+          },
+        ),
+        const SizedBox(height: 16),
+        const Text(
+          'Reader capacity',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: widget.categories.map((cat) {
+            final selected = _selectedCategoryId == cat.id;
+            final color = colorFor(cat.id);
+            return ChoiceChip(
+              key: Key('category_chip_${cat.id}'),
+              selected: selected,
+              selectedColor: color,
+              backgroundColor: color.withValues(alpha: 0.12),
+              materialTapTargetSize: MaterialTapTargetSize.padded,
+              labelPadding:
+                  const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              label: Text(
+                '${cat.id} (${cat.rangeLabel}) • ${_remainingFor(cat)} left',
+                softWrap: true,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? Colors.white : Colors.black87,
+                ),
+              ),
+              onSelected: (_) => _selectCategory(cat),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 16),
+        InputDecorator(
+          decoration: InputDecoration(
+            labelText: _isManualOverride
+                ? 'Adhyayam (manual override)'
+                : 'Adhyayam (auto-suggested)',
+            labelStyle: const TextStyle(fontSize: 16),
+            border: const OutlineInputBorder(),
+            prefixIcon: const Icon(Icons.menu_book),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              key: const Key('adhyayam_dropdown'),
+              value: effectiveAdhyayamId,
+              isExpanded: true,
+              itemHeight: null,
+              hint: const Text(
+                'Pick a capacity to auto-suggest',
+                style: TextStyle(fontSize: 16),
+              ),
+              selectedItemBuilder: (context) => widget.unassigned
+                  .map(
+                    (e) => Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '${e.fullTitle} — ${e.slokaCount} slokas',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black87,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+              items: widget.unassigned.map((e) {
+                final natural = BhagavatamSchedule.matchCategoryForSlokas(
+                  e.slokaCount,
+                  widget.categories,
+                );
+                return DropdownMenuItem<String>(
+                  value: e.id,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          e.fullTitle,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          '${e.slokaCount} slokas${natural != null ? ' (${natural.id})' : ''}',
+                          style: const TextStyle(fontSize: 16),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }).toList(),
+              onChanged: (value) {
+                if (value == null) return;
+                setState(() {
+                  _selectedAdhyayamId = value;
+                  _isManualOverride = _suggestion?.adhyayam.id != value;
+                  _errorText = null;
+                });
+                widget.onSelectedAdhyayamChanged?.call(value);
+              },
+            ),
+          ),
+        ),
+        if (_suggestion != null && !_isManualOverride) ...[
+          const SizedBox(height: 8),
+          if (_suggestion!.isExactCategoryMatch)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.auto_awesome,
+                    size: 20, color: Colors.green.shade700),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Auto-suggested first available match',
+                    style: TextStyle(
+                      fontSize: 16,
+                      color: Colors.green.shade800,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          else
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade50,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.amber.shade300),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline,
+                      size: 22, color: Colors.amber.shade900),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _suggestion!.fallbackNotice ??
+                          'Suggesting closest available Adhyayam on this day.',
+                      style: TextStyle(
+                        fontSize: 16,
+                        color: Colors.amber.shade900,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+        if (_isManualOverride && _suggestion != null) ...[
+          const SizedBox(height: 4),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () {
+                setState(() {
+                  _selectedAdhyayamId = _suggestion!.adhyayam.id;
+                  _isManualOverride = false;
+                });
+                widget.onSelectedAdhyayamChanged?.call(_selectedAdhyayamId);
+              },
+              icon: const Icon(Icons.restore),
+              label: Text(
+                'Reset to Auto-Suggested (${_suggestion!.adhyayam.compactTitle})',
+                style: const TextStyle(fontSize: 16),
+              ),
+            ),
+          ),
+        ],
+        if (_errorText != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            _errorText!,
+            key: const Key('assign_reader_error'),
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: Colors.red.shade800,
+            ),
+          ),
+        ],
+        const SizedBox(height: 16),
+        ElevatedButton.icon(
+          key: const Key('assign_reader_button'),
+          onPressed: _isSubmitting ? null : _submit,
+          icon: const Icon(Icons.add),
+          label: const Text('Assign Reader', style: TextStyle(fontSize: 18)),
+          style: ElevatedButton.styleFrom(
+            minimumSize: const Size.fromHeight(56),
+            backgroundColor: Theme.of(context).colorScheme.primary,
+            foregroundColor: Colors.white,
+          ),
+        ),
+      ],
+    );
+  }
+}

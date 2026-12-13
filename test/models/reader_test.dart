@@ -173,5 +173,38 @@ void main() {
       expect(restored.totalParagraphs, original.totalParagraphs);
       expect(restored.totalChapters, original.totalChapters);
     });
+
+    test('Reader serializes and restores Adhyayam assignment metadata', () {
+      final original = Reader(
+        id: 'adh-1',
+        name: 'Radha',
+        categoryId: 'A',
+        punchInTime: DateTime(2026, 12, 11, 9, 0),
+        startLine: 1,
+        endLine: 58,
+        startParagraph: 1,
+        endParagraph: 1,
+        startChapter: 7,
+        endChapter: 7,
+        bookId: 'bhagavatam',
+        dayNumber: 1,
+        sessionId: 'sess-1',
+        adhyayamId: 's1_ch7',
+        skandhamName: 'Skandham I',
+        adhyayamNumber: 7,
+        slokaCount: 58,
+      );
+
+      expect(original.hasAdhyayamAssignment, isTrue);
+      expect(original.effectiveLines, 58);
+      expect(original.adhyayamLabel, 'Skandham I • Adhyayam 7');
+
+      final restored = Reader.fromJson(original.toJson());
+      expect(restored.adhyayamId, 's1_ch7');
+      expect(restored.skandhamName, 'Skandham I');
+      expect(restored.adhyayamNumber, 7);
+      expect(restored.slokaCount, 58);
+      expect(restored.hasAdhyayamAssignment, isTrue);
+    });
   });
 }

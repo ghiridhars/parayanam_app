@@ -17,6 +17,7 @@ import 'package:reader_app/screens/reader_assignment_screen.dart';
 import 'package:reader_app/screens/register_screen.dart';
 import 'package:reader_app/screens/sessions_screen.dart';
 import 'package:reader_app/services/data_service.dart';
+import 'package:reader_app/widgets/assign_reader_form.dart';
 
 void main() {
   late DataService dataService;
@@ -47,8 +48,9 @@ void main() {
     await dataService.setDemoUser(userProfile);
     await dataService.saveReadingSession(session);
     await dataService.saveDayStatuses(session.id, [
-      DayStatus(dayNumber: 1, isDone: true, readersCount: 1),
-      for (int i = 2; i <= bhagavatam.totalDays; i++) DayStatus(dayNumber: i),
+      DayStatus(dayNumber: 1, isDone: false, readersCount: 1),
+      DayStatus(dayNumber: 2, isDone: true, readersCount: 0),
+      for (int i = 3; i <= bhagavatam.totalDays; i++) DayStatus(dayNumber: i),
     ]);
     await dataService.saveSessionReaders(session.id, [
       Reader(
@@ -57,14 +59,18 @@ void main() {
         categoryId: 'A',
         punchInTime: DateTime(2026, 12, 11, 9, 30),
         startLine: 1,
-        endLine: 100,
+        endLine: 58,
         startParagraph: 1,
-        endParagraph: 10,
-        startChapter: 1,
-        endChapter: 5,
+        endParagraph: 1,
+        startChapter: 7,
+        endChapter: 7,
         bookId: bhagavatam.id,
         dayNumber: 1,
         sessionId: session.id,
+        adhyayamId: 's1_ch7',
+        skandhamName: 'Skandham I',
+        adhyayamNumber: 7,
+        slokaCount: 58,
       ),
     ]);
   });
@@ -203,6 +209,71 @@ void main() {
           platform: profile.platform,
           textScale: profile.textScale,
         );
+
+        // Add-reader flow (sheet on mobile, inline form on desktop) must not overflow
+        final fab = find.byKey(const Key('add_reader_fab'));
+        if (fab.evaluate().isNotEmpty) {
+          await tester.tap(fab);
+          await tester.pumpAndSettle();
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'Layout exception on Add Reader sheet (${profile.name})',
+          );
+        } else {
+          expect(find.byType(AssignReaderForm), findsOneWidget);
+        }
+
+        final chipA = find.byKey(const Key('category_chip_A'));
+        await tester.ensureVisible(chipA);
+        await tester.pumpAndSettle();
+        await tester.tap(chipA);
+        await tester.pumpAndSettle();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Layout exception after choosing category (${profile.name})',
+        );
+
+        if (fab.evaluate().isNotEmpty) {
+          await tester.tap(find.byTooltip('Close'));
+          await tester.pumpAndSettle();
+        }
+
+        // Scrolling the Adhyayam list must not overflow either
+        await tester.drag(
+          find.byType(Scrollable).first,
+          const Offset(0, -800),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Layout exception while scrolling Adhyayam list (${profile.name})',
+        );
+      });
+
+      testWidgets('ReaderAssignmentScreen read-only has no overflow on ${profile.name}', (tester) async {
+        await verifyScreenLayout(
+          tester,
+          label: 'ReaderAssignmentScreen (read-only)',
+          screen: ReaderAssignmentScreen(
+            book: bhagavatam,
+            userProfile: userProfile,
+            session: session,
+            selectedDay: 1,
+            isReadOnly: true,
+          ),
+          size: profile.size,
+          platform: profile.platform,
+          textScale: profile.textScale,
+        );
+        await tester.drag(
+          find.byType(Scrollable).first,
+          const Offset(0, -800),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
       });
 
       testWidgets('ProfileScreen has no overflow on ${profile.name}', (tester) async {
@@ -239,5 +310,44 @@ void main() {
         );
       });
     }
+
+    testWidgets(
+      'ReaderAssignmentScreen and Add Reader sheet fit 320x640 @ 1.5x font with soft keyboard inset',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(
+              colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+              useMaterial3: true,
+              platform: TargetPlatform.android,
+            ),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: const TextScaler.linear(1.5),
+                viewInsets: const EdgeInsets.only(bottom: 220),
+              ),
+              child: child!,
+            ),
+            home: ReaderAssignmentScreen(
+              book: bhagavatam,
+              userProfile: userProfile,
+              session: session,
+              selectedDay: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byKey(const Key('add_reader_fab')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
