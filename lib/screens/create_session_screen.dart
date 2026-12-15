@@ -8,6 +8,7 @@ import '../core/utils/app_logger.dart';
 import '../models/reading_session.dart';
 import '../models/book.dart';
 import '../models/user_profile.dart';
+import '../models/reader.dart';
 import '../models/reader_category.dart';
 import '../models/day_configuration.dart';
 import '../models/bhagavatam_schedule.dart';
@@ -34,6 +35,7 @@ class CreateSessionScreen extends StatefulWidget {
 class _CreateSessionScreenState extends State<CreateSessionScreen> {
   final DataService _dataService = DataService();
   final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _sponsorNameController = TextEditingController();
   final DateFormat _dateFormat = DateFormat('MMM dd, yyyy');
   
   String? _selectedBookId;
@@ -41,6 +43,8 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
   DateTime? _endDate;
   String _selectedColor = ReadingSession.availableColors[0];
   bool _includeMahatmyam = false;
+  bool _separateMahatmyamDay = true;
+  bool _autoAssignImportant = true;
   bool _hasAssignedMahatmyamReaders = false;
 
   List<ReaderCategory> _categories = [];
@@ -66,6 +70,9 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
       _endDate = _dateOnlyLocal(widget.editSession!.endDate);
       _selectedColor = widget.editSession!.colorCode;
       _includeMahatmyam = widget.editSession!.includeMahatmyam;
+      _separateMahatmyamDay = widget.editSession!.separateMahatmyamDay;
+      _autoAssignImportant = widget.editSession!.autoAssignImportantToSponsor;
+      _sponsorNameController.text = widget.editSession!.sponsorName ?? '';
       _isLoading = true;
       _loadDefaults();
     } else {
@@ -336,8 +343,15 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
     setState(() => _isLoading = true);
 
     try {
-      final session = ReadingSession(
-        id: widget.editSession?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
+      final rawSponsor = _sponsorNameController.text.trim();
+      final effectiveSponsor = rawSponsor.isEmpty ? 'Sponsor' : rawSponsor;
+      final useSeparateMahatmyam = _isCanonicalBook &&
+          _includeMahatmyam &&
+          (widget.editSession == null ? true : _separateMahatmyamDay);
+
+      var session = ReadingSession(
+        id: widget.editSession?.id ??
+            DateTime.now().millisecondsSinceEpoch.toString(),
         name: trimmedName,
         bookId: _selectedBookId!,
         startDate: _dateOnlyLocal(_startDate!),
@@ -346,11 +360,60 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
         readerIds: widget.editSession?.readerIds ?? [],
         colorCode: _selectedColor,
         includeMahatmyam: _isCanonicalBook ? _includeMahatmyam : false,
+        separateMahatmyamDay: useSeparateMahatmyam,
+        sponsorName: _isCanonicalBook && _autoAssignImportant
+            ? effectiveSponsor
+            : (rawSponsor.isEmpty ? null : rawSponsor),
+        autoAssignImportantToSponsor:
+            _isCanonicalBook ? _autoAssignImportant : false,
       );
 
       await _dataService.saveReadingSession(session);
       await _dataService.saveSessionCategories(session.id, _categories);
       await _dataService.saveSessionDayConfig(session.id, _dayConfigs);
+
+      // On new Bhagavatam sessions, auto-assign the 45 important Adhyayams to Sponsor
+      if (widget.editSession == null &&
+          _isCanonicalBook &&
+          _autoAssignImportant) {
+        final now = DateTime.now();
+        final sponsorReaders = <Reader>[];
+        int seq = 0;
+        for (final entry in BhagavatamSchedule.importantEntries) {
+          final naturalCat = BhagavatamSchedule.matchCategoryForSlokas(
+            entry.slokaCount,
+            _categories,
+          );
+          sponsorReaders.add(
+            Reader(
+              id: 'sponsor-${session.id}-${seq++}',
+              name: effectiveSponsor,
+              categoryId: naturalCat?.id ??
+                  (_categories.isNotEmpty ? _categories.first.id : 'A'),
+              punchInTime: now,
+              startLine: 1,
+              endLine: entry.slokaCount,
+              startParagraph: 1,
+              endParagraph: 1,
+              startChapter: entry.adhyayamNumber,
+              endChapter: entry.adhyayamNumber,
+              bookId: _selectedBookId!,
+              dayNumber: entry.dayNumber,
+              sessionId: session.id,
+              adhyayamId: entry.id,
+              skandhamName: entry.skandhamName,
+              adhyayamNumber: entry.adhyayamNumber,
+              slokaCount: entry.slokaCount,
+              isSponsorAssignment: true,
+            ),
+          );
+        }
+        session = await _dataService.addReadersToSession(
+          session,
+          sponsorReaders,
+          totalDays: book.totalDays,
+        );
+      }
 
       if (!mounted) return;
 
@@ -381,6 +444,7 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
   @override
   void dispose() {
     _nameController.dispose();
+    _sponsorNameController.dispose();
     _disposeConfigControllers();
     super.dispose();
   }
@@ -583,14 +647,67 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
                     if (_isCanonicalBook) ...[
                       Card(
                         elevation: 1,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Column(
+                            children: [
+                              SwitchListTile(
+                                key: const Key('auto_assign_important_switch'),
+                                title: const Text(
+                                  'Auto-assign 45 Important Adhyayams to Sponsor',
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                subtitle: Text(
+                                  widget.editSession != null
+                                      ? 'Important Adhyayams can be renamed per day or reassigned in Day Planning.'
+                                      : 'Reserves the 45 important stuthis & avatars across Days 1–7 for the Sponsor (editable anytime).',
+                                ),
+                                value: _autoAssignImportant,
+                                onChanged: widget.editSession != null
+                                    ? null
+                                    : (value) => setState(
+                                          () => _autoAssignImportant = value,
+                                        ),
+                              ),
+                              if (_autoAssignImportant &&
+                                  widget.editSession == null)
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                                  child: TextField(
+                                    key: const Key('sponsor_name_field'),
+                                    controller: _sponsorNameController,
+                                    textCapitalization:
+                                        TextCapitalization.words,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Default Sponsor Name',
+                                      hintText: 'Sponsor (or family / yajamana name)',
+                                      border: OutlineInputBorder(),
+                                      prefixIcon: Icon(Icons.star_outline),
+                                      isDense: true,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Card(
+                        elevation: 1,
                         margin: const EdgeInsets.only(bottom: 16),
                         child: SwitchListTile(
+                          key: const Key('include_mahatmyam_switch'),
                           title: const Text(
                             'Include Mahatmyam',
                             style: TextStyle(fontWeight: FontWeight.bold),
                           ),
                           subtitle: Text(
-                            'Prepends ${BhagavatamSchedule.mahatmyamAdhyayamCount} Mahatmyam Adhyayams (${BhagavatamSchedule.mahatmyamSlokaCount} slokas) to Day 1',
+                            _separateMahatmyamDay
+                                ? (_startDate != null
+                                    ? 'Adds separate Mahatmyam Eve on ${_dateFormat.format(DateTime(_startDate!.year, _startDate!.month, _startDate!.day - 1))} (${BhagavatamSchedule.mahatmyamAdhyayamCount} Adhyayams • ${BhagavatamSchedule.mahatmyamSlokaCount} slokas, bulk assign enabled)'
+                                    : 'Adds a separate Mahatmyam Eve day on the evening before Day 1 (${BhagavatamSchedule.mahatmyamAdhyayamCount} Adhyayams • ${BhagavatamSchedule.mahatmyamSlokaCount} slokas)')
+                                : 'Prepends ${BhagavatamSchedule.mahatmyamAdhyayamCount} Mahatmyam Adhyayams (${BhagavatamSchedule.mahatmyamSlokaCount} slokas) to Day 1',
                           ),
                           value: _includeMahatmyam,
                           onChanged: (value) {
@@ -607,22 +724,29 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
                                 );
                               return;
                             }
-                            setState(() => _includeMahatmyam = value);
+                            setState(() {
+                              _includeMahatmyam = value;
+                              if (value && widget.editSession == null) {
+                                _separateMahatmyamDay = true;
+                              }
+                            });
                           },
                         ),
                       ),
-                      const Text(
-                        'Saptaham 7-Day Schedule',
-                        style: TextStyle(
+                      Text(
+                        _includeMahatmyam && _separateMahatmyamDay
+                            ? 'Saptaham Schedule (Mahatmyam Eve + 7 Days)'
+                            : 'Saptaham 7-Day Schedule',
+                        style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '${BhagavatamSchedule.totalAdhyayams(includeMahatmyam: _includeMahatmyam)} Adhyayams • '
-                        '${NumberFormat('#,###').format(BhagavatamSchedule.totalSlokas(includeMahatmyam: _includeMahatmyam))} slokas '
-                        '${_includeMahatmyam ? '(includes Mahatmyam on Day 1)' : 'across 7 days (1 Reader = 1 Adhyayam)'}',
+                        '${BhagavatamSchedule.totalAdhyayams(includeMahatmyam: _includeMahatmyam, separateMahatmyamDay: _separateMahatmyamDay)} Adhyayams • '
+                        '${NumberFormat('#,###').format(BhagavatamSchedule.totalSlokas(includeMahatmyam: _includeMahatmyam, separateMahatmyamDay: _separateMahatmyamDay))} slokas '
+                        '${_includeMahatmyam ? (_separateMahatmyamDay ? '(Mahatmyam Eve + Days 1–7)' : '(includes Mahatmyam on Day 1)') : 'across 7 days (1 Reader = 1 Adhyayam)'}',
                         style: const TextStyle(
                           fontSize: 12,
                           color: Colors.grey,
@@ -631,10 +755,16 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
                       const SizedBox(height: 12),
                       ...BhagavatamSchedule.getSchedule(
                         includeMahatmyam: _includeMahatmyam,
+                        separateMahatmyamDay: _separateMahatmyamDay,
                       ).map((day) {
+                        final isEve = day.dayNumber ==
+                            BhagavatamSchedule.mahatmyamDayNumber;
+                        final importantCount =
+                            day.adhyayams.where((a) => a.isImportant).length;
                         return Card(
                           margin: const EdgeInsets.only(bottom: 10),
                           elevation: 1,
+                          color: isEve ? Colors.amber.shade50 : null,
                           child: Padding(
                             padding: const EdgeInsets.all(12),
                             child: Row(
@@ -650,21 +780,24 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
                                     vertical: 6,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: _parseColor(_selectedColor).withAlpha(51),
+                                    color: isEve
+                                        ? Colors.amber.shade200
+                                        : _parseColor(_selectedColor)
+                                            .withAlpha(51),
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
-                                      const Text(
-                                        'Day',
-                                        style: TextStyle(fontSize: 10),
+                                      Text(
+                                        isEve ? 'Prev' : 'Day',
+                                        style: const TextStyle(fontSize: 10),
                                       ),
                                       Text(
-                                        '${day.dayNumber}',
-                                        style: const TextStyle(
-                                          fontSize: 18,
+                                        isEve ? 'Eve' : '${day.dayNumber}',
+                                        style: TextStyle(
+                                          fontSize: isEve ? 15 : 18,
                                           fontWeight: FontWeight.bold,
                                         ),
                                       ),
@@ -693,11 +826,14 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
                                       ),
                                       const SizedBox(height: 4),
                                       Text(
-                                        '${day.totalAdhyayams} Adhyayams • ${day.totalSlokas} slokas',
+                                        '${day.totalAdhyayams} Adhyayams • ${day.totalSlokas} slokas'
+                                        '${importantCount > 0 ? ' • ★ $importantCount important' : ''}',
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
-                                          color: Theme.of(context).colorScheme.primary,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primary,
                                         ),
                                       ),
                                     ],

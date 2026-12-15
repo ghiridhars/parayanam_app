@@ -6,6 +6,12 @@ class StorageKeys {
   // Prevent instantiation
   StorageKeys._();
 
+  // === App Security (PIN & Activation) ===
+  static const String appActivated = 'app_activated';
+  static const String appPinHash = 'app_pin_hash';
+  static const String appFailedAttempts = 'app_failed_attempts';
+  static const String appLockoutUntil = 'app_lockout_until';
+
   // === User Authentication ===
   static const String currentUserEmail = 'current_user_email';
   
@@ -53,4 +59,11 @@ class StorageKeys {
   /// Session-specific readers: 'session_readers_{sessionId}'
   static String sessionReaders(String sessionId) =>
       'session_readers_$sessionId';
+
+  /// Session-specific waitlist entries: 'session_waitlist_{sessionId}'
+  static String sessionWaitlist(String sessionId) =>
+      'session_waitlist_$sessionId';
+
+  /// Book-level waitlist entries (non-session mode): 'book_waitlist_{bookId}'
+  static String bookWaitlist(String bookId) => 'book_waitlist_$bookId';
 }

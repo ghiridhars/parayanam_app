@@ -8,6 +8,7 @@ import '../models/book.dart';
 import '../models/reader.dart';
 import '../models/reader_category.dart';
 import '../models/reading_session.dart';
+import '../models/waitlist_entry.dart';
 
 /// Platform file-saver callback used by [CsvExportService].
 typedef CsvFileSaver = Future<Uri?> Function({
@@ -142,10 +143,14 @@ class CsvExportService {
   }) {
     final base = sanitizeFileNamePart(session?.name ?? book.displayName);
     final datePart = _formatDayDate(session, dayNumber);
+    final daySlug =
+        dayNumber == BhagavatamSchedule.mahatmyamDayNumber
+            ? 'mahatmyam_eve'
+            : 'day_$dayNumber';
     if (datePart.isNotEmpty) {
-      return '${base}_day_${dayNumber}_$datePart.csv';
+      return '${base}_${daySlug}_$datePart.csv';
     }
-    return '${base}_day_$dayNumber.csv';
+    return '${base}_$daySlug.csv';
   }
 
   /// Builds the default filename for a full-session CSV export.
@@ -166,15 +171,20 @@ class CsvExportService {
     required int dayNumber,
     required List<Reader> dayReaders,
     required List<ReaderCategory> categories,
+    List<WaitlistEntry> dayWaitlist = const [],
   }) {
     final sessionName = session?.name ?? book.displayName;
     final dateStr = _formatDayDate(session, dayNumber);
+    final dayCell = dayNumber == BhagavatamSchedule.mahatmyamDayNumber
+        ? 'Mahatmyam Eve'
+        : dayNumber.toString();
     final rows = <String>[];
 
     if (BhagavatamSchedule.isCanonicalBook(book.id)) {
       final daySchedule = BhagavatamSchedule.getDaySchedule(
         dayNumber,
         includeMahatmyam: session?.includeMahatmyam ?? false,
+        separateMahatmyamDay: session?.separateMahatmyamDay ?? false,
       );
       final assignedByAdhyayamId = <String, Reader>{
         for (final reader in dayReaders)
@@ -199,7 +209,7 @@ class CsvExportService {
           _formatRow([
             sessionName,
             book.displayName,
-            dayNumber.toString(),
+            dayCell,
             dateStr,
             entry.orderInDay.toString(),
             entry.skandhamName,
@@ -225,7 +235,7 @@ class CsvExportService {
           _formatRow([
             sessionName,
             book.displayName,
-            dayNumber.toString(),
+            dayCell,
             dateStr,
             (extraOrder++).toString(),
             reader.skandhamName ?? '',
@@ -249,7 +259,7 @@ class CsvExportService {
           _formatRow([
             sessionName,
             book.displayName,
-            dayNumber.toString(),
+            dayCell,
             dateStr,
             (i + 1).toString(),
             '',
@@ -265,16 +275,39 @@ class CsvExportService {
       }
     }
 
+    // Append waitlisted readers for this day so nothing is lost on export
+    for (int i = 0; i < dayWaitlist.length; i++) {
+      final entry = dayWaitlist[i];
+      rows.add(
+        _formatRow([
+          sessionName,
+          book.displayName,
+          dayCell,
+          dateStr,
+          'W${i + 1}',
+          '',
+          '',
+          '',
+          '',
+          'Waitlisted',
+          entry.name,
+          entry.preferredCategoryId ?? '',
+          _dateTimeFormat.format(entry.addedAt),
+        ]),
+      );
+    }
+
     return rows;
   }
 
-  /// Generates a CRLF-delimited CSV string for a single day (`1..totalDays`).
+  /// Generates a CRLF-delimited CSV string for a single day (`0` for Mahatmyam Eve, or `1..totalDays`).
   String buildDayCsv({
     required Book book,
     ReadingSession? session,
     required int dayNumber,
     required List<Reader> dayReaders,
     required List<ReaderCategory> categories,
+    List<WaitlistEntry> dayWaitlist = const [],
   }) {
     final lines = <String>[
       _formatRow(headers),
@@ -284,6 +317,7 @@ class CsvExportService {
         dayNumber: dayNumber,
         dayReaders: dayReaders,
         categories: categories,
+        dayWaitlist: dayWaitlist,
       ),
     ];
     return lines.join('\r\n');
@@ -295,11 +329,17 @@ class CsvExportService {
     required ReadingSession session,
     required List<Reader> allReaders,
     required List<ReaderCategory> categories,
+    List<WaitlistEntry> allWaitlist = const [],
   }) {
     final lines = <String>[_formatRow(headers)];
+    final startDayNum = session.hasSeparateMahatmyamDay
+        ? BhagavatamSchedule.mahatmyamDayNumber
+        : 1;
 
-    for (int day = 1; day <= book.totalDays; day++) {
+    for (int day = startDayNum; day <= book.totalDays; day++) {
       final dayReaders = allReaders.where((r) => r.dayNumber == day).toList();
+      final dayWaitlist =
+          allWaitlist.where((w) => w.dayNumber == day).toList();
       lines.addAll(
         _buildDayRows(
           book: book,
@@ -307,6 +347,7 @@ class CsvExportService {
           dayNumber: day,
           dayReaders: dayReaders,
           categories: categories,
+          dayWaitlist: dayWaitlist,
         ),
       );
     }
@@ -355,6 +396,7 @@ class CsvExportService {
     required int dayNumber,
     required List<Reader> dayReaders,
     required List<ReaderCategory> categories,
+    List<WaitlistEntry> dayWaitlist = const [],
   }) {
     final csv = buildDayCsv(
       book: book,
@@ -362,6 +404,7 @@ class CsvExportService {
       dayNumber: dayNumber,
       dayReaders: dayReaders,
       categories: categories,
+      dayWaitlist: dayWaitlist,
     );
     final fileName = buildDayFileName(
       book: book,
@@ -371,7 +414,8 @@ class CsvExportService {
     return _saveCsv(
       csv: csv,
       fileName: fileName,
-      dialogTitle: 'Export Day $dayNumber Schedule CSV',
+      dialogTitle:
+          'Export ${BhagavatamSchedule.dayLabel(dayNumber)} Schedule CSV',
     );
   }
 
@@ -381,12 +425,14 @@ class CsvExportService {
     required ReadingSession session,
     required List<Reader> allReaders,
     required List<ReaderCategory> categories,
+    List<WaitlistEntry> allWaitlist = const [],
   }) {
     final csv = buildFullSessionCsv(
       book: book,
       session: session,
       allReaders: allReaders,
       categories: categories,
+      allWaitlist: allWaitlist,
     );
     final fileName = buildSessionFileName(session: session);
     return _saveCsv(

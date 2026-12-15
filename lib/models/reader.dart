@@ -16,6 +16,7 @@ class Reader {
   final String? skandhamName;
   final int? adhyayamNumber;
   final int? slokaCount;
+  final bool isSponsorAssignment;
 
   Reader({
     required this.id,
@@ -35,6 +36,7 @@ class Reader {
     this.skandhamName,
     this.adhyayamNumber,
     this.slokaCount,
+    this.isSponsorAssignment = false,
   });
 
   int get totalLines => endLine >= startLine ? endLine - startLine + 1 : 0;
@@ -74,6 +76,7 @@ class Reader {
     String? skandhamName,
     int? adhyayamNumber,
     int? slokaCount,
+    bool? isSponsorAssignment,
   }) {
     return Reader(
       id: id ?? this.id,
@@ -93,6 +96,7 @@ class Reader {
       skandhamName: skandhamName ?? this.skandhamName,
       adhyayamNumber: adhyayamNumber ?? this.adhyayamNumber,
       slokaCount: slokaCount ?? this.slokaCount,
+      isSponsorAssignment: isSponsorAssignment ?? this.isSponsorAssignment,
     );
   }
 
@@ -115,6 +119,7 @@ class Reader {
       if (skandhamName != null) 'skandhamName': skandhamName,
       if (adhyayamNumber != null) 'adhyayamNumber': adhyayamNumber,
       if (slokaCount != null) 'slokaCount': slokaCount,
+      if (isSponsorAssignment) 'isSponsorAssignment': true,
     };
   }
 
@@ -137,6 +142,7 @@ class Reader {
       skandhamName: json['skandhamName'],
       adhyayamNumber: json['adhyayamNumber'],
       slokaCount: json['slokaCount'],
+      isSponsorAssignment: json['isSponsorAssignment'] ?? false,
     );
   }
 }

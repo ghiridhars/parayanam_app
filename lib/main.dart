@@ -1,16 +1,17 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'screens/login_screen.dart';
-import 'screens/book_selection_screen.dart';
 import 'core/constants/app_config.dart';
-import 'services/data_service.dart';
 import 'models/user_profile.dart';
+import 'screens/book_selection_screen.dart';
+import 'screens/login_screen.dart';
+import 'screens/pin_lock_screen.dart';
+import 'services/data_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Initialize demo mode if enabled
-  if (AppConfig.isDemoMode) {
+  // Seed default local coordinator profile when not using legacy email/password auth
+  if (!AppConfig.requirePinLock && AppConfig.isDemoMode) {
     final dataService = DataService();
     final demoProfile = UserProfile(
       email: AppConfig.demoUserEmail,
@@ -36,9 +37,11 @@ class MyApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
         useMaterial3: true,
       ),
-      home: AppConfig.isDemoMode
-          ? const _DemoModeInitializer()
-          : const LoginScreen(),
+      home: AppConfig.requirePinLock
+          ? const PinLockScreen()
+          : (AppConfig.isDemoMode
+              ? const _DemoModeInitializer()
+              : const LoginScreen()),
     );
   }
 }
@@ -82,7 +85,6 @@ class _DemoModeInitializerState extends State<_DemoModeInitializer> {
     }
 
     if (_demoProfile == null) {
-      // Fallback to login screen if demo profile couldn't be loaded
       return const LoginScreen();
     }
 

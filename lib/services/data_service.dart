@@ -6,6 +6,7 @@ import '../models/user_profile.dart';
 import '../models/day_configuration.dart';
 import '../models/reading_session.dart';
 import '../models/day_status.dart';
+import '../models/waitlist_entry.dart';
 import '../core/constants/storage_keys.dart';
 import '../core/utils/app_logger.dart';
 import '../core/errors/exceptions.dart';
@@ -403,7 +404,11 @@ class DataService {
     );
     await saveReadingSession(updatedSession);
 
-    final statuses = await loadDayStatuses(session.id, totalDays);
+    final statuses = await loadDayStatuses(
+      session.id,
+      totalDays,
+      includeMahatmyamDay: session.hasSeparateMahatmyamDay,
+    );
     final updatedStatuses = statuses.map((status) {
       final count = readers.where((r) => r.dayNumber == status.dayNumber).length;
       return status.copyWith(readersCount: count);
@@ -424,6 +429,134 @@ class DataService {
     readers.add(reader.copyWith(sessionId: session.id));
     await saveSessionReaders(session.id, readers);
     return _syncSessionReaderMetadata(session, readers, totalDays);
+  }
+
+  /// Atomically adds multiple readers to [session] (used for Mahatmyam bulk
+  /// assignment and Sponsor pre-assignment of the 45 important Adhyayams).
+  Future<ReadingSession> addReadersToSession(
+    ReadingSession session,
+    List<Reader> newReaders, {
+    required int totalDays,
+  }) async {
+    if (newReaders.isEmpty) return session;
+    AppLogger.data(
+      'Adding',
+      '${newReaders.length} readers to session',
+      session.id,
+    );
+    final readers = await loadSessionReaders(session.id);
+    final seenAdhyayamIds = <String>{
+      for (final r in readers)
+        if (r.hasAdhyayamAssignment) r.adhyayamId!,
+    };
+    for (final candidate in newReaders) {
+      if (candidate.hasAdhyayamAssignment) {
+        if (!seenAdhyayamIds.add(candidate.adhyayamId!)) {
+          throw ValidationException(
+            '${candidate.adhyayamLabel} is already assigned to another reader',
+          );
+        }
+      }
+    }
+    readers.addAll(newReaders.map((r) => r.copyWith(sessionId: session.id)));
+    await saveSessionReaders(session.id, readers);
+    return _syncSessionReaderMetadata(session, readers, totalDays);
+  }
+
+  /// Renames all sponsor-assigned readers on [dayNumber] within [session].
+  Future<int> renameDaySponsorReaders(
+    ReadingSession session, {
+    required int dayNumber,
+    required String newSponsorName,
+  }) async {
+    final readers = await loadSessionReaders(session.id);
+    int updatedCount = 0;
+    final updated = readers.map((r) {
+      if (r.dayNumber == dayNumber && r.isSponsorAssignment) {
+        updatedCount++;
+        return r.copyWith(name: newSponsorName);
+      }
+      return r;
+    }).toList();
+    if (updatedCount > 0) {
+      await saveSessionReaders(session.id, updated);
+    }
+    return updatedCount;
+  }
+
+  // Waitlist Methods
+  Future<List<WaitlistEntry>> loadSessionWaitlist(String sessionId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(StorageKeys.sessionWaitlist(sessionId));
+      if (raw == null) return [];
+      final List<dynamic> decoded = jsonDecode(raw);
+      return decoded
+          .map((e) => WaitlistEntry.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to load session waitlist', e, stackTrace);
+      return [];
+    }
+  }
+
+  Future<void> saveSessionWaitlist(
+    String sessionId,
+    List<WaitlistEntry> entries,
+  ) async {
+    try {
+      AppLogger.data(
+        'Saving',
+        'session waitlist',
+        '$sessionId (${entries.length})',
+      );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        StorageKeys.sessionWaitlist(sessionId),
+        jsonEncode(entries.map((e) => e.toJson()).toList()),
+      );
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to save session waitlist', e, stackTrace);
+      throw StorageException('Failed to save waitlist', originalError: e);
+    }
+  }
+
+  Future<List<WaitlistEntry>> addSessionWaitlistEntry(
+    String sessionId,
+    WaitlistEntry entry,
+  ) async {
+    final entries = await loadSessionWaitlist(sessionId);
+    entries.add(entry);
+    await saveSessionWaitlist(sessionId, entries);
+    return entries;
+  }
+
+  Future<List<WaitlistEntry>> removeSessionWaitlistEntry(
+    String sessionId,
+    String entryId,
+  ) async {
+    final entries = await loadSessionWaitlist(sessionId);
+    entries.removeWhere((e) => e.id == entryId);
+    await saveSessionWaitlist(sessionId, entries);
+    return entries;
+  }
+
+  /// Promotes a waitlisted reader into an Adhyayam assignment atomically:
+  /// assigns the reader first (rejecting duplicates cleanly), then removes
+  /// the waitlist entry.
+  Future<ReadingSession> promoteWaitlistEntry({
+    required ReadingSession session,
+    required String waitlistEntryId,
+    required Reader reader,
+    required int totalDays,
+  }) async {
+    final updatedSession = await addReaderToSession(
+      session,
+      reader,
+      totalDays: totalDays,
+    );
+    await removeSessionWaitlistEntry(session.id, waitlistEntryId);
+    return updatedSession;
   }
 
   Future<ReadingSession> deleteReaderFromSession(
@@ -668,6 +801,7 @@ class DataService {
       await prefs.remove(StorageKeys.sessionDayConfig(sessionId));
       await prefs.remove(StorageKeys.dayStatuses(sessionId));
       await prefs.remove(StorageKeys.sessionReaders(sessionId));
+      await prefs.remove(StorageKeys.sessionWaitlist(sessionId));
     } catch (e, stackTrace) {
       AppLogger.error('Failed to delete reading session', e, stackTrace);
       throw StorageException('Failed to delete reading session', originalError: e);
@@ -687,28 +821,41 @@ class DataService {
     }
   }
 
-  Future<List<DayStatus>> loadDayStatuses(String sessionId, int totalDays) async {
+  Future<List<DayStatus>> loadDayStatuses(
+    String sessionId,
+    int totalDays, {
+    bool includeMahatmyamDay = false,
+  }) async {
+    List<DayStatus> buildDefaults() => [
+          if (includeMahatmyamDay) DayStatus(dayNumber: 0),
+          ...List.generate(
+            totalDays,
+            (index) => DayStatus(dayNumber: index + 1),
+          ),
+        ];
+
     try {
       AppLogger.data('Loading', 'day statuses', sessionId);
       final prefs = await SharedPreferences.getInstance();
       final statusesString = prefs.getString(StorageKeys.dayStatuses(sessionId));
-      
+
       if (statusesString == null) {
-        // Return default statuses
-        return List.generate(
-          totalDays,
-          (index) => DayStatus(dayNumber: index + 1),
-        );
+        return buildDefaults();
       }
-      
+
       final List<dynamic> statusesJson = jsonDecode(statusesString);
-      return statusesJson.map((s) => DayStatus.fromJson(s)).toList();
+      final loaded = statusesJson.map((s) => DayStatus.fromJson(s)).toList();
+
+      if (includeMahatmyamDay && !loaded.any((s) => s.dayNumber == 0)) {
+        loaded.insert(0, DayStatus(dayNumber: 0));
+      } else if (!includeMahatmyamDay) {
+        loaded.removeWhere((s) => s.dayNumber == 0);
+      }
+      loaded.sort((a, b) => a.dayNumber.compareTo(b.dayNumber));
+      return loaded;
     } catch (e, stackTrace) {
       AppLogger.error('Failed to load day statuses', e, stackTrace);
-      return List.generate(
-        totalDays,
-        (index) => DayStatus(dayNumber: index + 1),
-      );
+      return buildDefaults();
     }
   }
 }

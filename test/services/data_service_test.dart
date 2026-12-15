@@ -6,6 +6,7 @@ import 'package:reader_app/models/reader.dart';
 import 'package:reader_app/models/reader_category.dart';
 import 'package:reader_app/models/reading_session.dart';
 import 'package:reader_app/models/user_profile.dart';
+import 'package:reader_app/models/waitlist_entry.dart';
 import 'package:reader_app/services/data_service.dart';
 
 void main() {
@@ -398,6 +399,132 @@ void main() {
         slokaCount: 20,
       );
       expect(r.adhyayamLabel, 'Adhyayam 3');
+    });
+
+    test('waitlist CRUD, atomic promotion, bulk addReadersToSession, Day 0 status, and renameDaySponsorReaders work cleanly', () async {
+      final profile = UserProfile(
+        email: 'coord@example.com',
+        name: 'Coord',
+        passwordHash: 'hash',
+        createdAt: DateTime(2026, 12, 1),
+      );
+      await dataService.setDemoUser(profile);
+
+      var session = makeSession(id: 's-v2', userId: profile.id).copyWith(
+        includeMahatmyam: true,
+        separateMahatmyamDay: true,
+        sponsorName: 'Sponsor',
+      );
+      await dataService.saveReadingSession(session);
+
+      // Day 0 status included when includeMahatmyamDay is true
+      final statuses = await dataService.loadDayStatuses(
+        session.id,
+        7,
+        includeMahatmyamDay: true,
+      );
+      expect(statuses.length, 8);
+      expect(statuses.first.dayNumber, 0);
+
+      // Bulk add multiple Adhyayams (e.g., 2 Mahatmyam chapters + 1 Sponsor chapter)
+      final m1 = Reader(
+        id: 'm1',
+        name: 'Subramanian',
+        categoryId: 'A',
+        punchInTime: DateTime(2026, 12, 10, 18, 0),
+        startLine: 1,
+        endLine: 80,
+        startParagraph: 1,
+        endParagraph: 1,
+        startChapter: 1,
+        endChapter: 1,
+        bookId: 'bhagavatam',
+        dayNumber: 0,
+        adhyayamId: 'mahatmyam_1',
+        skandhamName: 'Mahatmyam',
+        adhyayamNumber: 1,
+        slokaCount: 80,
+      );
+      final m2 = m1.copyWith(
+        id: 'm2',
+        endLine: 76,
+        startChapter: 2,
+        endChapter: 2,
+        adhyayamId: 'mahatmyam_2',
+        adhyayamNumber: 2,
+        slokaCount: 76,
+      );
+      final sponsorD1 = m1.copyWith(
+        id: 'sp1',
+        name: 'Sponsor',
+        dayNumber: 1,
+        endLine: 52,
+        startChapter: 8,
+        endChapter: 8,
+        adhyayamId: 's1_ch8',
+        skandhamName: 'Skandham I',
+        adhyayamNumber: 8,
+        slokaCount: 52,
+        isSponsorAssignment: true,
+      );
+      session = await dataService.addReadersToSession(
+        session,
+        [m1, m2, sponsorD1],
+        totalDays: 7,
+      );
+      expect(session.readerIds.length, 3);
+
+      // Rename Day 1 sponsor readers
+      final renamed = await dataService.renameDaySponsorReaders(
+        session,
+        dayNumber: 1,
+        newSponsorName: 'Sri Nair Family',
+      );
+      expect(renamed, 1);
+      final afterRename = await dataService.loadSessionReaders(session.id);
+      expect(
+        afterRename.firstWhere((r) => r.id == 'sp1').name,
+        'Sri Nair Family',
+      );
+
+      // Waitlist add & atomic promotion
+      final wl = WaitlistEntry(
+        id: 'wl-1',
+        name: 'Waitlist Reader',
+        dayNumber: 1,
+        addedAt: DateTime(2026, 12, 11, 9, 0),
+      );
+      await dataService.addSessionWaitlistEntry(session.id, wl);
+      expect((await dataService.loadSessionWaitlist(session.id)).length, 1);
+
+      // Promoting into an already-occupied Adhyayam fails AND preserves waitlist entry
+      await expectLater(
+        () => dataService.promoteWaitlistEntry(
+          session: session,
+          waitlistEntryId: wl.id,
+          reader: sponsorD1.copyWith(id: 'dup-promo', name: wl.name),
+          totalDays: 7,
+        ),
+        throwsA(isA<ValidationException>()),
+      );
+      expect((await dataService.loadSessionWaitlist(session.id)).length, 1);
+
+      // Promoting into an open Adhyayam succeeds and removes waitlist entry
+      session = await dataService.promoteWaitlistEntry(
+        session: session,
+        waitlistEntryId: wl.id,
+        reader: sponsorD1.copyWith(
+          id: 'ok-promo',
+          name: wl.name,
+          adhyayamId: 's1_ch1',
+          adhyayamNumber: 1,
+          slokaCount: 23,
+          isSponsorAssignment: false,
+        ),
+        totalDays: 7,
+      );
+      expect(await dataService.loadSessionWaitlist(session.id), isEmpty);
+      expect(session.readerIds, contains('ok-promo'));
     });
   });
 }

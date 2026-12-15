@@ -11,6 +11,7 @@ class AdhyayamEntry {
   final int adhyayamNumber;
   final int slokaCount;
   final int? checkpointNumber;
+  final String? importantTitle;
 
   const AdhyayamEntry({
     required this.id,
@@ -22,8 +23,10 @@ class AdhyayamEntry {
     required this.adhyayamNumber,
     required this.slokaCount,
     this.checkpointNumber,
+    this.importantTitle,
   });
 
+  bool get isImportant => importantTitle != null && importantTitle!.isNotEmpty;
   String get fullTitle => '$skandhamName • Adhyayam $adhyayamNumber';
   String get compactTitle => '$skandhamShortName • Ch $adhyayamNumber';
 }
@@ -98,6 +101,65 @@ class BhagavatamSchedule {
 
   static const String bhagavatamBookId = 'bhagavatam';
   static const String _mahatmyamIdPrefix = 'mahatmyam_';
+  static const int mahatmyamDayNumber = 0;
+
+  /// Canonical 45 important Adhyayams from `IMPORTANT SLOKAS LIST.xlsx`,
+  /// keyed by [AdhyayamEntry.id], default-assigned to the event Sponsor.
+  static const Map<String, String> importantAdhyayams = {
+    // Day 1 (4)
+    's1_ch8': 'Kunthi Stuthi',
+    's1_ch9': 'Bheeshma Stuthi',
+    's2_ch9': 'Chathusloki Bhagavatam',
+    's3_ch13': 'Sri Varaha Avatharam',
+    // Day 2 (5)
+    's3_ch24': 'Sri Kapila Avatharam',
+    's4_ch9': 'Druva Stuthi',
+    's4_ch15': 'Pruthu Avatharam',
+    's5_ch3': 'Rishabha Deva Avatharam',
+    's5_ch9': 'Sri Bhadra Avirbhavam',
+    // Day 3 (4)
+    's6_ch8': 'Narayana Kavacham',
+    's6_ch11': 'Vruthra Stuthi',
+    's7_ch8': 'Sri Narasimha Avatharam',
+    's7_ch9': 'Prahladha Stuthi',
+    // Day 4 (13)
+    's8_ch3': 'Gajendra Moksham',
+    's8_ch5': 'Brahma Stuthi',
+    's8_ch7': 'Samudra Madhanam',
+    's8_ch8':
+        'Mahalakshmi Avirbhavam • Rama Mukunda Vivaham • Dhanwantri & Mohini Avatharam',
+    's8_ch12': 'Punar Mohini Darshanam • Harihara Puthra Avatharam',
+    's8_ch18': 'Sri Vamana Avatharam',
+    's8_ch20': 'Thrivikrama Avatharam',
+    's8_ch24': 'Sri Mathsya Avatharam',
+    's9_ch10': 'Sri Rama Avatharam',
+    's9_ch11': 'Ramayanam',
+    's9_ch15': 'Sri Parasurama Avatharam',
+    's10_ch2': 'Sri Bala Rama Avatharam',
+    's10_ch3': 'Sri Krishna Jananam',
+    // Day 5 (10)
+    's10_ch21': 'Venu Geetham',
+    's10_ch25': 'Govardhanodhaaranam',
+    's10_ch27': 'Govinda Pattabhisekham',
+    's10_ch29': 'Pranaya Geetham',
+    's10_ch31': 'Gopika Geetham',
+    's10_ch35': 'Yugma Geetham',
+    's10_ch47': 'Bramara Geetham',
+    's10_ch52': 'Rukmini Pathram',
+    's10_ch53': 'Rukmini Haranam',
+    's10_ch54': 'Krishna Rukmini Vivaham',
+    // Day 6 (4)
+    's10_ch80': 'Kuchelopakyanam',
+    's10_ch81': 'Kuchelopakyanam',
+    's10_ch87': 'Vedha Stuthi',
+    's11_ch13': 'Sri Hamsaavatharam',
+    // Day 7 (5)
+    's11_ch23': 'Bikshu Geetham',
+    's12_ch2': 'Sri Kalki Avatharam',
+    's12_ch5': 'Brahmopadesam',
+    's12_ch12': 'Sankrama Adhyayam',
+    's12_ch13': 'Samapthihi',
+  };
 
   /// Returns `true` if [bookId] uses the canonical Bhagavatam Adhyayam schedule.
   static bool isCanonicalBook(String bookId) => bookId == bhagavatamBookId;
@@ -105,6 +167,10 @@ class BhagavatamSchedule {
   /// Returns `true` if [adhyayamId] belongs to Bhagavata Mahatmyam (Ch 1–6).
   static bool isMahatmyamAdhyayamId(String? adhyayamId) =>
       adhyayamId != null && adhyayamId.startsWith(_mahatmyamIdPrefix);
+
+  /// Human-readable day label (`Mahatmyam Eve` for Day 0, `Day N` for 1–7).
+  static String dayLabel(int dayNumber) =>
+      dayNumber == mahatmyamDayNumber ? 'Mahatmyam Eve' : 'Day $dayNumber';
 
   /// Number of chapters in Bhagavata Mahatmyam (`6`).
   static int get mahatmyamAdhyayamCount =>
@@ -114,15 +180,31 @@ class BhagavatamSchedule {
   static int get mahatmyamSlokaCount =>
       _mahatmyamSegment.slokaCounts.fold(0, (sum, count) => sum + count);
 
-  /// Total Adhyayams across the 7-day schedule (`335`, or `341` with Mahatmyam).
-  static int totalAdhyayams({bool includeMahatmyam = false}) =>
-      getSchedule(includeMahatmyam: includeMahatmyam)
-          .fold(0, (sum, day) => sum + day.totalAdhyayams);
+  /// All 45 important Adhyayam entries across Days 1–7 in canonical reading order.
+  static List<AdhyayamEntry> get importantEntries => _standardSchedule
+      .expand((day) => day.adhyayams)
+      .where((entry) => entry.isImportant)
+      .toList(growable: false);
 
-  /// Total slokas across the 7-day schedule (`14099`, or `14603` with Mahatmyam).
-  static int totalSlokas({bool includeMahatmyam = false}) =>
-      getSchedule(includeMahatmyam: includeMahatmyam)
-          .fold(0, (sum, day) => sum + day.totalSlokas);
+  /// Total Adhyayams across the schedule (`335`, or `341` with Mahatmyam).
+  static int totalAdhyayams({
+    bool includeMahatmyam = false,
+    bool separateMahatmyamDay = false,
+  }) =>
+      getSchedule(
+        includeMahatmyam: includeMahatmyam,
+        separateMahatmyamDay: separateMahatmyamDay,
+      ).fold(0, (sum, day) => sum + day.totalAdhyayams);
+
+  /// Total slokas across the schedule (`14099`, or `14603` with Mahatmyam).
+  static int totalSlokas({
+    bool includeMahatmyam = false,
+    bool separateMahatmyamDay = false,
+  }) =>
+      getSchedule(
+        includeMahatmyam: includeMahatmyam,
+        separateMahatmyamDay: separateMahatmyamDay,
+      ).fold(0, (sum, day) => sum + day.totalSlokas);
 
   static const _SkandhamSegmentSpec _mahatmyamSegment = _SkandhamSegmentSpec(
     skandhamNumber: 0,
@@ -372,6 +454,38 @@ class BhagavatamSchedule {
   static final List<SaptahamDaySchedule> _withMahatmyamSchedule =
       _buildSchedule(includeMahatmyam: true);
 
+  static final SaptahamDaySchedule _mahatmyamDaySchedule = _buildMahatmyamDay();
+  static final List<SaptahamDaySchedule> _separateMahatmyamSchedule =
+      List<SaptahamDaySchedule>.unmodifiable([
+    _mahatmyamDaySchedule,
+    ..._standardSchedule,
+  ]);
+
+  static SaptahamDaySchedule _buildMahatmyamDay() {
+    final entries = <AdhyayamEntry>[];
+    for (int i = 0; i < _mahatmyamSegment.slokaCounts.length; i++) {
+      final chapterNum = _mahatmyamSegment.startChapter + i;
+      entries.add(
+        AdhyayamEntry(
+          id: 'mahatmyam_$chapterNum',
+          dayNumber: mahatmyamDayNumber,
+          orderInDay: i + 1,
+          skandhamNumber: _mahatmyamSegment.skandhamNumber,
+          skandhamName: _mahatmyamSegment.skandhamName,
+          skandhamShortName: _mahatmyamSegment.skandhamShortName,
+          adhyayamNumber: chapterNum,
+          slokaCount: _mahatmyamSegment.slokaCounts[i],
+        ),
+      );
+    }
+    return SaptahamDaySchedule(
+      dayNumber: mahatmyamDayNumber,
+      milestoneTitle: 'Bhagavata Mahatmyam (Previous Evening)',
+      skandhamSummary: 'Mahatmyam (Ch 1–6) • Multi-Adhyayam assignment enabled',
+      adhyayams: List<AdhyayamEntry>.unmodifiable(entries),
+    );
+  }
+
   static List<SaptahamDaySchedule> _buildSchedule({
     required bool includeMahatmyam,
   }) {
@@ -402,6 +516,7 @@ class BhagavatamSchedule {
               adhyayamNumber: chapterNum,
               slokaCount: seg.slokaCounts[i],
               checkpointNumber: seg.checkpoints[chapterNum],
+              importantTitle: importantAdhyayams[id],
             ),
           );
         }
@@ -423,21 +538,37 @@ class BhagavatamSchedule {
     return List<SaptahamDaySchedule>.unmodifiable(result);
   }
 
-  /// Returns the immutable 7-day Saptaham schedule.
+  /// Returns the immutable Saptaham schedule.
   ///
-  /// When [includeMahatmyam] is `true`, Mahatmyam Ch 1–6 are prepended to Day 1.
+  /// When [includeMahatmyam] is `true`:
+  /// - If [separateMahatmyamDay] is `true`, returns 8 days (`Day 0` Mahatmyam Eve + Days `1..7`).
+  /// - Otherwise (legacy mode), prepends Mahatmyam Ch 1–6 to Day 1 (7 days).
   static List<SaptahamDaySchedule> getSchedule({
     bool includeMahatmyam = false,
+    bool separateMahatmyamDay = false,
   }) {
-    return includeMahatmyam ? _withMahatmyamSchedule : _standardSchedule;
+    if (!includeMahatmyam) return _standardSchedule;
+    return separateMahatmyamDay
+        ? _separateMahatmyamSchedule
+        : _withMahatmyamSchedule;
   }
 
-  /// Returns the schedule for [dayNumber] (`1..7`), clamped to valid bounds.
+  /// Returns the schedule for [dayNumber] (`0` for Mahatmyam Eve, or `1..7`).
   static SaptahamDaySchedule getDaySchedule(
     int dayNumber, {
     bool includeMahatmyam = false,
+    bool separateMahatmyamDay = false,
   }) {
-    final schedule = getSchedule(includeMahatmyam: includeMahatmyam);
+    if (dayNumber == mahatmyamDayNumber) {
+      return _mahatmyamDaySchedule;
+    }
+    final schedule = getSchedule(
+      includeMahatmyam: includeMahatmyam,
+      separateMahatmyamDay: separateMahatmyamDay,
+    );
+    for (final day in schedule) {
+      if (day.dayNumber == dayNumber) return day;
+    }
     final clampedIndex = (dayNumber - 1).clamp(0, schedule.length - 1);
     return schedule[clampedIndex];
   }

@@ -11,6 +11,7 @@ import '../models/day_status.dart';
 import '../models/reader.dart';
 import '../models/reading_session.dart';
 import '../models/user_profile.dart';
+import '../models/waitlist_entry.dart';
 import '../services/csv_export_service.dart';
 import '../services/data_service.dart';
 import 'create_session_screen.dart';
@@ -46,6 +47,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
   List<DayStatus> _dayStatuses = [];
   List<DayConfiguration> _dayConfigs = [];
   List<Reader> _sessionReaders = [];
+  List<WaitlistEntry> _sessionWaitlist = [];
   bool _isLoading = true;
 
   @override
@@ -60,11 +62,16 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
       final sessions = await _dataService.getAllReadingSessions();
       final latestSession =
           sessions.where((s) => s.id == _session.id).firstOrNull;
+      final effectiveSession = latestSession ?? _session;
       final statuses = await _dataService.loadDayStatuses(
-        _session.id,
+        effectiveSession.id,
         widget.book.totalDays,
+        includeMahatmyamDay: effectiveSession.hasSeparateMahatmyamDay,
       );
-      final sessionReaders = await _dataService.loadSessionReaders(_session.id);
+      final sessionReaders =
+          await _dataService.loadSessionReaders(effectiveSession.id);
+      final sessionWaitlist =
+          await _dataService.loadSessionWaitlist(effectiveSession.id);
 
       // Ensure readersCount matches persisted session readers
       final syncedStatuses = statuses.map((status) {
@@ -77,20 +84,20 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
       }).toList();
 
       // Load session-specific day configurations (not book defaults)
-      final configs = await _dataService.loadSessionDayConfig(_session.id) ??
-          await _dataService.loadDayConfigurations(
-            widget.book.id,
-            widget.book.totalDays,
-          );
+      final configs =
+          await _dataService.loadSessionDayConfig(effectiveSession.id) ??
+              await _dataService.loadDayConfigurations(
+                widget.book.id,
+                widget.book.totalDays,
+              );
 
       if (!mounted) return;
       setState(() {
-        if (latestSession != null) {
-          _session = latestSession;
-        }
+        _session = effectiveSession;
         _dayStatuses = syncedStatuses;
         _dayConfigs = configs;
         _sessionReaders = sessionReaders;
+        _sessionWaitlist = sessionWaitlist;
         _isLoading = false;
       });
     } catch (e, stackTrace) {
@@ -122,7 +129,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
           builder: (context) => AlertDialog(
             title: const Text('Mark Day as Done?'),
             content: Text(
-              'Mark Day ${dayStatus.dayNumber} as completed?\n\nNo further reader assignments will be allowed for this day.',
+              'Mark ${BhagavatamSchedule.dayLabel(dayStatus.dayNumber)} as completed?\n\nNo further reader assignments will be allowed for this day.',
             ),
             actions: [
               TextButton(
@@ -184,6 +191,9 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
       final dayReaders = _sessionReaders
           .where((r) => r.dayNumber == dayStatus.dayNumber)
           .toList();
+      final dayWaitlist = _sessionWaitlist
+          .where((w) => w.dayNumber == dayStatus.dayNumber)
+          .toList();
 
       final result = await _csvExportService.exportDayCsv(
         book: widget.book,
@@ -191,6 +201,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
         dayNumber: dayStatus.dayNumber,
         dayReaders: dayReaders,
         categories: categories,
+        dayWaitlist: dayWaitlist,
       );
 
       if (!mounted || !result.didExport) return;
@@ -198,7 +209,9 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text('Day ${dayStatus.dayNumber} CSV exported'),
+            content: Text(
+              '${BhagavatamSchedule.dayLabel(dayStatus.dayNumber)} CSV exported',
+            ),
             backgroundColor: Colors.green,
           ),
         );
@@ -225,6 +238,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
         session: _session,
         allReaders: _sessionReaders,
         categories: categories,
+        allWaitlist: _sessionWaitlist,
       );
 
       if (!mounted || !result.didExport) return;
@@ -265,6 +279,237 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
     }
   }
 
+  void _openDay(int dayNumber) {
+    final dayStatus =
+        _dayStatuses.where((s) => s.dayNumber == dayNumber).firstOrNull;
+    final dayReadOnly = widget.isReadOnly || (dayStatus?.isDone ?? false);
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ReaderAssignmentScreen(
+          book: widget.book,
+          userProfile: widget.userProfile,
+          session: _session,
+          selectedDay: dayNumber,
+          isReadOnly: dayReadOnly,
+          csvExportService: widget.csvExportService,
+        ),
+      ),
+    ).then((_) => _loadDayStatuses());
+  }
+
+  void _openSessionReaderSearch() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) {
+        String query = '';
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final q = query.trim().toLowerCase();
+            final matchedReaders = q.isEmpty
+                ? _sessionReaders
+                : _sessionReaders.where((r) {
+                    return r.name.toLowerCase().contains(q) ||
+                        r.adhyayamLabel.toLowerCase().contains(q) ||
+                        BhagavatamSchedule.dayLabel(r.dayNumber)
+                            .toLowerCase()
+                            .contains(q);
+                  }).toList();
+            final matchedWaitlist = q.isEmpty
+                ? _sessionWaitlist
+                : _sessionWaitlist.where((w) {
+                    return w.name.toLowerCase().contains(q) ||
+                        BhagavatamSchedule.dayLabel(w.dayNumber)
+                            .toLowerCase()
+                            .contains(q);
+                  }).toList();
+
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.8,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Find Reader Across Session',
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close),
+                            tooltip: 'Close',
+                            onPressed: () => Navigator.of(sheetContext).pop(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      child: TextField(
+                        key: const Key('session_search_field'),
+                        autofocus: true,
+                        decoration: InputDecoration(
+                          hintText: 'Search by reader name or chapter...',
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: query.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear),
+                                  onPressed: () =>
+                                      setSheetState(() => query = ''),
+                                )
+                              : null,
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        onChanged: (val) => setSheetState(() => query = val),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Flexible(
+                      child: matchedReaders.isEmpty && matchedWaitlist.isEmpty
+                          ? const Padding(
+                              padding: EdgeInsets.all(24),
+                              child: Text(
+                                'No matching readers found in this session.',
+                                style: TextStyle(fontSize: 16),
+                              ),
+                            )
+                          : ListView(
+                              shrinkWrap: true,
+                              padding: const EdgeInsets.all(12),
+                              children: [
+                                if (matchedReaders.isNotEmpty) ...[
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                      vertical: 4,
+                                    ),
+                                    child: Text(
+                                      'Assigned (${matchedReaders.length})',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.grey.shade700,
+                                      ),
+                                    ),
+                                  ),
+                                  ...matchedReaders.map((r) {
+                                    final dayText =
+                                        BhagavatamSchedule.dayLabel(r.dayNumber);
+                                    return Card(
+                                      child: ListTile(
+                                        leading: CircleAvatar(
+                                          backgroundColor: r.isSponsorAssignment
+                                              ? Colors.amber.shade800
+                                              : CategoryColors.forId(
+                                                  r.categoryId,
+                                                ),
+                                          child: Text(
+                                            r.categoryId,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                        title: Text(
+                                          r.name,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        subtitle: Text(
+                                          '$dayText • ${r.adhyayamLabel} (${r.effectiveLines} slokas)',
+                                        ),
+                                        trailing: const Icon(
+                                          Icons.arrow_forward_ios,
+                                          size: 16,
+                                        ),
+                                        onTap: () {
+                                          Navigator.of(sheetContext).pop();
+                                          _openDay(r.dayNumber);
+                                        },
+                                      ),
+                                    );
+                                  }),
+                                ],
+                                if (matchedWaitlist.isNotEmpty) ...[
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      4,
+                                      10,
+                                      4,
+                                      4,
+                                    ),
+                                    child: Text(
+                                      'Waitlisted (${matchedWaitlist.length})',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.deepPurple.shade700,
+                                      ),
+                                    ),
+                                  ),
+                                  ...matchedWaitlist.map((w) {
+                                    final dayText =
+                                        BhagavatamSchedule.dayLabel(w.dayNumber);
+                                    return Card(
+                                      child: ListTile(
+                                        leading: const CircleAvatar(
+                                          backgroundColor: Colors.deepPurple,
+                                          child: Icon(
+                                            Icons.hourglass_top,
+                                            color: Colors.white,
+                                            size: 18,
+                                          ),
+                                        ),
+                                        title: Text(
+                                          w.name,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        subtitle: Text(
+                                          '$dayText • Waitlisted${w.preferredCategoryId != null ? ' (Prefers ${w.preferredCategoryId})' : ''}',
+                                        ),
+                                        trailing: const Icon(
+                                          Icons.arrow_forward_ios,
+                                          size: 16,
+                                        ),
+                                        onTap: () {
+                                          Navigator.of(sheetContext).pop();
+                                          _openDay(w.dayNumber);
+                                        },
+                                      ),
+                                    );
+                                  }),
+                                ],
+                              ],
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
@@ -278,8 +523,10 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
     final schedule = isCanonicalBook
         ? BhagavatamSchedule.getSchedule(
             includeMahatmyam: _session.includeMahatmyam,
+            separateMahatmyamDay: _session.separateMahatmyamDay,
           )
         : const <SaptahamDaySchedule>[];
+    final scheduleByDay = {for (final d in schedule) d.dayNumber: d};
     final totalScheduleAdhyayams =
         schedule.fold<int>(0, (sum, d) => sum + d.totalAdhyayams);
     final totalScheduleSlokas =
@@ -309,6 +556,12 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
         ),
         backgroundColor: Theme.of(context).colorScheme.inversePrimary,
         actions: [
+          IconButton(
+            key: const Key('session_search_button'),
+            icon: const Icon(Icons.search),
+            onPressed: _openSessionReaderSearch,
+            tooltip: 'Find Reader',
+          ),
           IconButton(
             key: const Key('export_all_days_csv_button'),
             icon: const Icon(Icons.download),
@@ -394,11 +647,24 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
                         if (_session.includeMahatmyam) ...[
                           const SizedBox(height: 4),
                           Text(
-                            'Includes Mahatmyam (Ch 1–6) on Day 1',
+                            _session.hasSeparateMahatmyamDay
+                                ? 'Includes Mahatmyam Eve on ${_dateFormat.format(_session.dateForDay(0))} (Bulk assign enabled)'
+                                : 'Includes Mahatmyam (Ch 1–6) on Day 1',
                             style: TextStyle(
                               fontSize: 12,
                               color: Theme.of(context).colorScheme.primary,
                               fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                        if (_sessionWaitlist.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Waitlist: ${_sessionWaitlist.length} reader${_sessionWaitlist.length == 1 ? '' : 's'} queued across session',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.deepPurple.shade700,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ],
@@ -424,31 +690,41 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
                     itemCount: _dayStatuses.length,
                     itemBuilder: (context, index) {
                       final dayStatus = _dayStatuses[index];
-                      final dayConfig = index < _dayConfigs.length
-                          ? _dayConfigs[index]
-                          : DayConfiguration(
-                              dayNumber: dayStatus.dayNumber,
-                              maxLines: AppConstants.defaultMaxLinesPerDay,
-                            );
-                      final dayReadOnly = widget.isReadOnly || dayStatus.isDone;
-                      final daySchedule =
-                          isCanonicalBook && index < schedule.length
-                              ? schedule[index]
-                              : null;
+                      final isMahatmyamEve = dayStatus.dayNumber ==
+                          BhagavatamSchedule.mahatmyamDayNumber;
+                      final dayConfig = _dayConfigs
+                              .where((c) => c.dayNumber == dayStatus.dayNumber)
+                              .firstOrNull ??
+                          DayConfiguration(
+                            dayNumber: dayStatus.dayNumber,
+                            maxLines: AppConstants.defaultMaxLinesPerDay,
+                          );
+                      final daySchedule = isCanonicalBook
+                          ? scheduleByDay[dayStatus.dayNumber]
+                          : null;
                       final dayReaders = _sessionReaders
                           .where((r) => r.dayNumber == dayStatus.dayNumber)
                           .toList();
+                      final dayWaitlistCount = _sessionWaitlist
+                          .where((w) => w.dayNumber == dayStatus.dayNumber)
+                          .length;
                       final dayAssignedSlokas = dayReaders.fold<int>(
                         0,
                         (sum, r) => sum + r.effectiveLines,
                       );
+                      final accentColor = isMahatmyamEve
+                          ? Colors.amber.shade800
+                          : sessionColor;
 
                       return Card(
+                        key: ValueKey('day_card_${dayStatus.dayNumber}'),
                         margin: const EdgeInsets.only(bottom: 12),
                         elevation: dayStatus.isDone ? 4 : 2,
                         color: dayStatus.isDone
                             ? Colors.green.shade50.withValues(alpha: 0.90)
-                            : Colors.white.withValues(alpha: 0.90),
+                            : (isMahatmyamEve
+                                ? Colors.amber.shade50.withValues(alpha: 0.94)
+                                : Colors.white.withValues(alpha: 0.90)),
                         child: Container(
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(4),
@@ -456,27 +732,13 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
                               left: BorderSide(
                                 color: dayStatus.isDone
                                     ? Colors.green
-                                    : sessionColor,
+                                    : accentColor,
                                 width: 4,
                               ),
                             ),
                           ),
                           child: InkWell(
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => ReaderAssignmentScreen(
-                                    book: widget.book,
-                                    userProfile: widget.userProfile,
-                                    session: _session,
-                                    selectedDay: dayStatus.dayNumber,
-                                    isReadOnly: dayReadOnly,
-                                    csvExportService: widget.csvExportService,
-                                  ),
-                                ),
-                              ).then((_) => _loadDayStatuses());
-                            },
+                            onTap: () => _openDay(dayStatus.dayNumber),
                             child: Padding(
                               padding: const EdgeInsets.all(14),
                               child: Row(
@@ -493,7 +755,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
                                     decoration: BoxDecoration(
                                       color: dayStatus.isDone
                                           ? Colors.green
-                                          : sessionColor.withValues(alpha: 0.2),
+                                          : accentColor.withValues(alpha: 0.2),
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: Column(
@@ -508,18 +770,21 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
                                             size: 22,
                                           )
                                         else
-                                          const Text(
-                                            'Day',
-                                            style: TextStyle(
+                                          Text(
+                                            isMahatmyamEve ? 'Prev' : 'Day',
+                                            style: const TextStyle(
                                               fontSize: 10,
                                               fontWeight: FontWeight.bold,
                                             ),
                                           ),
                                         Text(
-                                          '${dayStatus.dayNumber}',
+                                          isMahatmyamEve
+                                              ? 'Eve'
+                                              : '${dayStatus.dayNumber}',
                                           style: TextStyle(
-                                            fontSize:
-                                                dayStatus.isDone ? 16 : 20,
+                                            fontSize: isMahatmyamEve
+                                                ? 15
+                                                : (dayStatus.isDone ? 16 : 20),
                                             fontWeight: FontWeight.bold,
                                             color: dayStatus.isDone
                                                 ? Colors.white
@@ -535,15 +800,59 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                          'Day ${dayStatus.dayNumber}',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 18,
-                                            color: dayStatus.isDone
-                                                ? Colors.green.shade900
-                                                : null,
-                                          ),
+                                        Wrap(
+                                          spacing: 8,
+                                          runSpacing: 4,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            Text(
+                                              BhagavatamSchedule.dayLabel(
+                                                dayStatus.dayNumber,
+                                              ),
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 18,
+                                                color: dayStatus.isDone
+                                                    ? Colors.green.shade900
+                                                    : null,
+                                              ),
+                                            ),
+                                            Text(
+                                              _dateFormat.format(
+                                                _session.dateForDay(
+                                                  dayStatus.dayNumber,
+                                                ),
+                                              ),
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.grey.shade700,
+                                              ),
+                                            ),
+                                            if (dayWaitlistCount > 0)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 8,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.deepPurple
+                                                      .withValues(alpha: 0.14),
+                                                  borderRadius:
+                                                      BorderRadius.circular(10),
+                                                ),
+                                                child: Text(
+                                                  '$dayWaitlistCount waiting',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: Colors
+                                                        .deepPurple.shade800,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
                                         ),
                                         if (daySchedule != null) ...[
                                           const SizedBox(height: 2),
@@ -646,7 +955,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
                                         onPressed: () =>
                                             _exportSingleDayCsv(dayStatus),
                                         tooltip:
-                                            'Export Day ${dayStatus.dayNumber} CSV',
+                                            'Export ${BhagavatamSchedule.dayLabel(dayStatus.dayNumber)} CSV',
                                       ),
                                       if (!widget.isReadOnly)
                                         IconButton(

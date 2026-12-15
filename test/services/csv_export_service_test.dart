@@ -6,6 +6,7 @@ import 'package:reader_app/models/book.dart';
 import 'package:reader_app/models/reader.dart';
 import 'package:reader_app/models/reader_category.dart';
 import 'package:reader_app/models/reading_session.dart';
+import 'package:reader_app/models/waitlist_entry.dart';
 import 'package:reader_app/services/csv_export_service.dart';
 
 void main() {
@@ -299,6 +300,60 @@ void main() {
       final ramLines = nonCanonicalCsv.split('\r\n');
       expect(ramLines.length, 2); // header + 1 reader row
       expect(ramLines[1], contains('Ramayanam Navaham,Ramayanam,1,2026-12-11,1,,1-2,60,,Assigned,Hanuman,A,'));
+    });
+
+    test('supports separate Mahatmyam Eve (Day 0) export and appends Waitlisted readers', () {
+      final service = CsvExportService();
+      final session = ReadingSession(
+        id: 'sess-eve',
+        name: 'Saptaham Eve',
+        bookId: bhagavatam.id,
+        startDate: DateTime(2026, 12, 11),
+        endDate: DateTime(2026, 12, 17),
+        userProfileId: 'demo@example.com',
+        readerIds: const [],
+        colorCode: AppConstants.sessionColors[0],
+        includeMahatmyam: true,
+        separateMahatmyamDay: true,
+      );
+
+      final eveFileName = CsvExportService.buildDayFileName(
+        book: bhagavatam,
+        session: session,
+        dayNumber: 0,
+      );
+      expect(eveFileName, 'saptaham_eve_mahatmyam_eve_2026-12-10.csv');
+
+      final waitlist = [
+        WaitlistEntry(
+          id: 'w1',
+          name: 'Waiting Devotee',
+          dayNumber: 0,
+          preferredCategoryId: 'A',
+          addedAt: DateTime(2026, 12, 10, 17, 30),
+        ),
+      ];
+      final eveCsv = service.buildDayCsv(
+        book: bhagavatam,
+        session: session,
+        dayNumber: 0,
+        dayReaders: const [],
+        categories: categories,
+        dayWaitlist: waitlist,
+      );
+      final eveLines = eveCsv.split('\r\n');
+      expect(eveLines.length, 8); // 1 header + 6 Mahatmyam + 1 Waitlisted
+      expect(eveLines[1], contains(',Mahatmyam Eve,2026-12-10,1,Mahatmyam,1,80,'));
+      expect(eveLines.last, contains(',Mahatmyam Eve,2026-12-10,W1,,,,,Waitlisted,Waiting Devotee,A,'));
+
+      final fullCsv = service.buildFullSessionCsv(
+        book: bhagavatam,
+        session: session,
+        allReaders: const [],
+        categories: categories,
+        allWaitlist: waitlist,
+      );
+      expect(fullCsv.split('\r\n').length, 343); // 1 header + 6 Eve + 335 Days 1–7 + 1 Waitlist
     });
   });
 }

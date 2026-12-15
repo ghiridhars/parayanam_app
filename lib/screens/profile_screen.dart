@@ -12,7 +12,9 @@ import '../models/reader_category.dart';
 import '../models/day_configuration.dart';
 import '../models/bhagavatam_schedule.dart';
 import '../services/data_service.dart';
+import '../services/pin_auth_service.dart';
 import 'login_screen.dart';
+import 'pin_lock_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   final UserProfile userProfile;
@@ -30,6 +32,7 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   final DataService _dataService = DataService();
+  final PinAuthService _pinAuthService = PinAuthService();
   final DateFormat _dateFormat = DateFormat('MMM dd, yyyy');
   final Map<String, List<ReaderCategory>> _bookCategories = {};
   final Map<String, List<DayConfiguration>> _bookDayConfigs = {};
@@ -358,6 +361,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _showChangePinDialog() async {
+    final hasPin = await _pinAuthService.hasPin();
+    if (!mounted) return;
+
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => _ChangePinDialog(
+        hasPin: hasPin,
+        pinAuthService: _pinAuthService,
+      ),
+    );
+
+    if (updated == true && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('4-digit PIN updated'),
+            backgroundColor: Colors.green,
+          ),
+        );
+    }
+  }
+
+  void _lockAppNow() {
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (context) => const PinLockScreen()),
+      (route) => false,
+    );
+  }
+
   Future<void> _logout() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -462,6 +496,65 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ],
               ),
             ),
+
+            // Security & Number Lock Card
+            if (AppConfig.requirePinLock)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: Card(
+                  elevation: 2,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.lock_outline, size: 22),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Security & Number Lock',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Protect coordinator access with a 4-digit PIN.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          children: [
+                            ElevatedButton.icon(
+                              key: const Key('change_pin_button'),
+                              onPressed: _showChangePinDialog,
+                              icon: const Icon(Icons.pin_outlined),
+                              label: const Text('Change 4-Digit PIN'),
+                            ),
+                            OutlinedButton.icon(
+                              key: const Key('lock_app_button'),
+                              onPressed: _lockAppNow,
+                              icon: const Icon(Icons.lock),
+                              label: const Text('Lock App Now'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
 
             // Category Settings for Each Book
             Padding(
@@ -965,4 +1058,135 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Color _getCategoryColor(String categoryId) =>
       CategoryColors.forId(categoryId);
+}
+
+class _ChangePinDialog extends StatefulWidget {
+  final bool hasPin;
+  final PinAuthService pinAuthService;
+
+  const _ChangePinDialog({
+    required this.hasPin,
+    required this.pinAuthService,
+  });
+
+  @override
+  State<_ChangePinDialog> createState() => _ChangePinDialogState();
+}
+
+class _ChangePinDialogState extends State<_ChangePinDialog> {
+  final TextEditingController _currentController = TextEditingController();
+  final TextEditingController _newController = TextEditingController();
+  final TextEditingController _confirmController = TextEditingController();
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _currentController.dispose();
+    _newController.dispose();
+    _confirmController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_newController.text != _confirmController.text) {
+      setState(() => _errorText = 'New PINs do not match');
+      return;
+    }
+    if (widget.hasPin) {
+      final res = await widget.pinAuthService.changePin(
+        currentPin: _currentController.text,
+        newPin: _newController.text,
+      );
+      if (!mounted) return;
+      if (!res.success) {
+        setState(() => _errorText = res.error);
+        return;
+      }
+    } else {
+      final err = await widget.pinAuthService.setPin(_newController.text);
+      if (!mounted) return;
+      if (err != null) {
+        setState(() => _errorText = err);
+        return;
+      }
+    }
+    if (mounted) {
+      Navigator.of(context).pop(true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.hasPin ? 'Change 4-Digit PIN' : 'Set 4-Digit PIN'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.hasPin) ...[
+              TextField(
+                key: const Key('current_pin_field'),
+                controller: _currentController,
+                obscureText: true,
+                maxLength: 4,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: 'Current 4-Digit PIN',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            TextField(
+              key: const Key('new_pin_field'),
+              controller: _newController,
+              obscureText: true,
+              maxLength: 4,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                labelText: 'New 4-Digit PIN',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('confirm_pin_field'),
+              controller: _confirmController,
+              obscureText: true,
+              maxLength: 4,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                labelText: 'Confirm New 4-Digit PIN',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorText!,
+                style: TextStyle(
+                  color: Colors.red.shade800,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          key: const Key('save_pin_button'),
+          onPressed: _save,
+          child: const Text('Save PIN'),
+        ),
+      ],
+    );
+  }
 }

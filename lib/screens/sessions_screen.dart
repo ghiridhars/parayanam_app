@@ -558,8 +558,16 @@ class _SessionsScreenState extends State<SessionsScreen> {
                   ],
                 ),
                 const SizedBox(height: 24),
+                if (session.hasSeparateMahatmyamDay)
+                  _buildDetailRow(
+                    Icons.nights_stay,
+                    'Mahatmyam Eve',
+                    _dateFormat.format(session.dateForDay(0)),
+                  ),
                 _buildDetailRow(Icons.calendar_today, 'Start Date', _dateFormat.format(session.startDate)),
                 _buildDetailRow(Icons.event, 'End Date', _dateFormat.format(session.endDate)),
+                if (session.sponsorName != null && session.sponsorName!.isNotEmpty)
+                  _buildDetailRow(Icons.star_outline, 'Sponsor', session.sponsorName!),
                 _buildDetailRow(Icons.people, 'Total Readers', '${session.readerIds.length}'),
                 const SizedBox(height: 24),
                 Row(

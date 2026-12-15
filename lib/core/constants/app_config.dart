@@ -1,22 +1,29 @@
-/// Application configuration constants
+/// Application configuration constants.
 class AppConfig {
-  /// Enable/disable authentication and login screen
+  /// Enables the 4-digit PIN Number Lock (and optional Organizer Activation gate).
   ///
-  /// When set to true:
-  /// - Login screen is completely bypassed
-  /// - App starts directly at BookSelectionScreen
-  /// - Demo user is automatically created and logged in
-  ///
-  /// When set to false:
-  /// - Normal authentication flow is enabled
-  /// - Users must login/register to access the app
-  ///
-  /// Use cases:
-  /// - Set to true for demos, testing, or development
-  /// - Set to false for production with authentication required
+  /// Defaults to `true` for production builds. Can be overridden at compile time
+  /// via `--dart-define=ENABLE_PIN_LOCK=false`.
+  static const bool requirePinLock = bool.fromEnvironment(
+    'ENABLE_PIN_LOCK',
+    defaultValue: true,
+  );
+
+  /// Legacy email/password bypass flag (kept for backward compatibility with
+  /// screens that check whether full email/password logout should be shown).
   static const bool isDemoMode = true;
 
-  /// Demo user profile used when demo mode is enabled
-  static const String demoUserEmail = 'demo@example.com';
-  static const String demoUserName = 'Demo User';
+  /// Optional SHA-256 hex hash of the Organizer Activation Secret, injected at
+  /// CI build time via `--dart-define=APP_ACTIVATION_HASH=<sha256-hex>`.
+  ///
+  /// When non-empty, fresh installations must enter the matching secret once
+  /// before they can set up a 4-digit PIN and access the app.
+  static const String activationCodeHash = String.fromEnvironment(
+    'APP_ACTIVATION_HASH',
+    defaultValue: '',
+  );
+
+  /// Default local coordinator profile metadata used once PIN lock is unlocked.
+  static const String demoUserEmail = 'coordinator@parayanam.local';
+  static const String demoUserName = 'Coordinator';
 }

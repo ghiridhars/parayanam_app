@@ -10,6 +10,9 @@ class ReadingSession {
   final List<String> readerIds; // IDs of readers in this session
   final String colorCode; // For calendar display
   final bool includeMahatmyam;
+  final bool separateMahatmyamDay;
+  final String? sponsorName;
+  final bool autoAssignImportantToSponsor;
 
   ReadingSession({
     required this.id,
@@ -21,6 +24,9 @@ class ReadingSession {
     required this.readerIds,
     required this.colorCode,
     this.includeMahatmyam = false,
+    this.separateMahatmyamDay = false,
+    this.sponsorName,
+    this.autoAssignImportantToSponsor = false,
   });
 
   static DateTime _dateOnlyUtc(DateTime date) =>
@@ -32,17 +38,32 @@ class ReadingSession {
   /// Calendar end date normalized to UTC midnight for timezone-safe comparisons.
   DateTime get endDay => _dateOnlyUtc(endDate);
 
-  /// Total inclusive calendar days covered by this session.
+  /// Whether Mahatmyam is scheduled on a dedicated Day 0 (previous evening, `startDate - 1`).
+  bool get hasSeparateMahatmyamDay => includeMahatmyam && separateMahatmyamDay;
+
+  /// Effective first calendar day (includes Mahatmyam Eve on `startDate - 1` when separated).
+  DateTime get effectiveStartDay => hasSeparateMahatmyamDay
+      ? DateTime.utc(startDate.year, startDate.month, startDate.day - 1)
+      : startDay;
+
+  /// Calendar date for [dayNumber] (`0` = previous evening `startDate - 1`, `1..N` = `startDate + dayNumber - 1`).
+  DateTime dateForDay(int dayNumber) => DateTime(
+        startDate.year,
+        startDate.month,
+        startDate.day + dayNumber - 1,
+      );
+
+  /// Total inclusive calendar days covered by the main Saptaham span (`startDate..endDate`).
   int get totalDays => endDay.difference(startDay).inDays + 1;
 
   bool isActive([DateTime? referenceDate]) {
     final today = _dateOnlyUtc(referenceDate ?? DateTime.now());
-    return !today.isBefore(startDay) && !today.isAfter(endDay);
+    return !today.isBefore(effectiveStartDay) && !today.isAfter(endDay);
   }
 
   bool isUpcoming([DateTime? referenceDate]) {
     final today = _dateOnlyUtc(referenceDate ?? DateTime.now());
-    return today.isBefore(startDay);
+    return today.isBefore(effectiveStartDay);
   }
 
   bool isCompleted([DateTime? referenceDate]) {
@@ -50,17 +71,18 @@ class ReadingSession {
     return today.isAfter(endDay);
   }
 
-  /// Returns true if [day] falls inclusively on any calendar date of this session.
+  /// Returns true if [day] falls inclusively on any calendar date of this session
+  /// (including Mahatmyam Eve when separated).
   bool coversDay(DateTime day) {
     final target = _dateOnlyUtc(day);
-    return !target.isBefore(startDay) && !target.isAfter(endDay);
+    return !target.isBefore(effectiveStartDay) && !target.isAfter(endDay);
   }
 
   /// Returns true if this session overlaps the inclusive calendar range [rangeStart, rangeEnd].
   bool overlapsRange(DateTime rangeStart, DateTime rangeEnd) {
     final start = _dateOnlyUtc(rangeStart);
     final end = _dateOnlyUtc(rangeEnd);
-    return !startDay.isAfter(end) && !endDay.isBefore(start);
+    return !effectiveStartDay.isAfter(end) && !endDay.isBefore(start);
   }
 
   ReadingSession copyWith({
@@ -73,6 +95,10 @@ class ReadingSession {
     List<String>? readerIds,
     String? colorCode,
     bool? includeMahatmyam,
+    bool? separateMahatmyamDay,
+    String? sponsorName,
+    bool clearSponsorName = false,
+    bool? autoAssignImportantToSponsor,
   }) {
     return ReadingSession(
       id: id ?? this.id,
@@ -84,6 +110,10 @@ class ReadingSession {
       readerIds: readerIds ?? List<String>.from(this.readerIds),
       colorCode: colorCode ?? this.colorCode,
       includeMahatmyam: includeMahatmyam ?? this.includeMahatmyam,
+      separateMahatmyamDay: separateMahatmyamDay ?? this.separateMahatmyamDay,
+      sponsorName: clearSponsorName ? null : (sponsorName ?? this.sponsorName),
+      autoAssignImportantToSponsor:
+          autoAssignImportantToSponsor ?? this.autoAssignImportantToSponsor,
     );
   }
 
@@ -98,6 +128,9 @@ class ReadingSession {
       'readerIds': readerIds,
       'colorCode': colorCode,
       'includeMahatmyam': includeMahatmyam,
+      'separateMahatmyamDay': separateMahatmyamDay,
+      if (sponsorName != null) 'sponsorName': sponsorName,
+      'autoAssignImportantToSponsor': autoAssignImportantToSponsor,
     };
   }
 
@@ -112,6 +145,10 @@ class ReadingSession {
       readerIds: List<String>.from(json['readerIds']),
       colorCode: json['colorCode'],
       includeMahatmyam: json['includeMahatmyam'] ?? false,
+      separateMahatmyamDay: json['separateMahatmyamDay'] ?? false,
+      sponsorName: json['sponsorName'] as String?,
+      autoAssignImportantToSponsor:
+          json['autoAssignImportantToSponsor'] ?? false,
     );
   }
 

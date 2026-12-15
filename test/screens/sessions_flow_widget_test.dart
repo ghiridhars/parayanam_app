@@ -452,7 +452,7 @@ void main() {
     );
 
     testWidgets(
-      'CreateSessionScreen toggles Include Mahatmyam and updates Day 1 schedule count',
+      'CreateSessionScreen toggles Include Mahatmyam and adds separate Mahatmyam Eve day',
       (tester) async {
         await tester.pumpWidget(
           MaterialApp(
@@ -467,13 +467,14 @@ void main() {
         expect(find.text('Include Mahatmyam'), findsOneWidget);
         expect(find.textContaining('51 Adhyayams • 2110 slokas'), findsOneWidget);
 
-        final toggle = find.text('Include Mahatmyam');
+        final toggle = find.byKey(const Key('include_mahatmyam_switch'));
         await tester.ensureVisible(toggle);
         await tester.pumpAndSettle();
         await tester.tap(toggle);
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('57 Adhyayams • 2614 slokas'), findsOneWidget);
+        expect(find.text('6 Adhyayams • 504 slokas'), findsOneWidget);
+        expect(find.textContaining('341 Adhyayams'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -739,7 +740,8 @@ void main() {
         expect(find.text('50+ slokas'), findsOneWidget);
 
         // Trying to disable Mahatmyam while Mahatmyam readers exist shows warning and keeps it enabled
-        final mahatmyamSwitchFinder = find.byType(SwitchListTile);
+        final mahatmyamSwitchFinder =
+            find.byKey(const Key('include_mahatmyam_switch'));
         await tester.ensureVisible(mahatmyamSwitchFinder);
         await tester.pumpAndSettle();
         await tester.tap(mahatmyamSwitchFinder);
@@ -1011,7 +1013,9 @@ void main() {
 
         expect(find.text('Devotee One (D)'), findsOneWidget);
 
-        await tester.tap(find.byTooltip('Clear All Readers'));
+        await tester.tap(find.byKey(const Key('day_more_menu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Clear All Readers'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Clear All'));
         await tester.pumpAndSettle();
@@ -1019,6 +1023,227 @@ void main() {
         expect(await dataService.loadSessionReaders(session.id), isEmpty);
         expect(find.text('Devotee One (D)'), findsNothing);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Sponsor auto-assigns 45 Important Adhyayams, Important filter & Change Day Sponsor work, and Search finds readers across day and session',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await dataService.setDemoUser(demoUser);
+
+        // Push CreateSessionScreen and create session with Sponsor Name + Mahatmyam Eve
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => CreateSessionScreen(
+                        userProfile: demoUser,
+                        selectedBook: bhagavatam,
+                        initialStartDate: DateTime(2026, 12, 12),
+                      ),
+                    ),
+                  ),
+                  child: const Text('Launch'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Launch'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byType(TextField).first,
+          'Sponsor Saptaham',
+        );
+        final sponsorField = find.byKey(const Key('sponsor_name_field'));
+        await tester.ensureVisible(sponsorField);
+        await tester.pumpAndSettle();
+        await tester.enterText(sponsorField, 'Sri Sharma Family');
+
+        final mahToggle = find.byKey(const Key('include_mahatmyam_switch'));
+        await tester.ensureVisible(mahToggle);
+        await tester.pumpAndSettle();
+        await tester.tap(mahToggle);
+        await tester.pumpAndSettle();
+
+        final createBtn = find.widgetWithText(ElevatedButton, 'Create Session');
+        await tester.drag(
+          find.byType(Scrollable).first,
+          const Offset(0, -1800),
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(createBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(createBtn);
+        await tester.pumpAndSettle();
+
+        final sessions = await dataService.getAllReadingSessions();
+        expect(sessions.length, 1);
+        final session = sessions.first;
+        expect(session.hasSeparateMahatmyamDay, isTrue);
+
+        // All 45 Important Adhyayams pre-assigned to Sri Sharma Family
+        final seededReaders = await dataService.loadSessionReaders(session.id);
+        expect(seededReaders.length, 45);
+        expect(
+          seededReaders.every(
+            (r) => r.name == 'Sri Sharma Family' && r.isSponsorAssignment,
+          ),
+          isTrue,
+        );
+
+        // DayPlanningScreen shows Mahatmyam Eve card and Session-Wide Search finds Sponsor
+        await tester.pumpWidget(
+          MaterialApp(
+            home: DayPlanningScreen(
+              session: session,
+              book: bhagavatam,
+              userProfile: demoUser,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('day_card_0')), findsOneWidget);
+        expect(find.text('Mahatmyam Eve'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('session_search_button')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('session_search_field')),
+          'Sharma',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Assigned (45)'), findsOneWidget);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+
+        // Open Day 1 -> ★ Important filter shows 4 Adhyayams, Change Day Sponsor renames Day 1
+        await tester.tap(find.byKey(const ValueKey('day_card_1')));
+        await tester.pumpAndSettle();
+
+        final impChip = find.byKey(const Key('filter_important'));
+        expect(impChip, findsOneWidget);
+        await tester.tap(impChip);
+        await tester.pumpAndSettle();
+        expect(find.text('Kunthi Stuthi'), findsOneWidget);
+        expect(find.text('Sri Sharma Family (A)'), findsWidgets);
+
+        // Change Day 1 Sponsor via More menu
+        await tester.tap(find.byKey(const Key('day_more_menu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Change Day Sponsor'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('day_sponsor_name_field')),
+          'Sri Menon Family',
+        );
+        await tester.tap(find.byKey(const Key('day_sponsor_save_button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Sri Menon Family (A)'), findsWidgets);
+
+        // Inline search narrows to Bheeshma Stuthi
+        await tester.tap(find.byKey(const Key('day_search_toggle')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('day_search_field')),
+          'Bheeshma',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Bheeshma Stuthi'), findsOneWidget);
+        expect(find.text('Kunthi Stuthi'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Waitlist flow: adding a waitlisted reader and 1-tap promotion when an assigned reader cancels',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final session = await seedSaptahamSession('saptaham-waitlist-flow');
+        await dataService.addReaderToSession(
+          session,
+          Reader(
+            id: 'wl-assigned-1',
+            name: 'Backing Out Reader',
+            categoryId: 'D',
+            punchInTime: DateTime(2026, 12, 11, 8, 0),
+            startLine: 1,
+            endLine: 23,
+            startParagraph: 1,
+            endParagraph: 1,
+            startChapter: 1,
+            endChapter: 1,
+            bookId: bhagavatam.id,
+            dayNumber: 1,
+            sessionId: session.id,
+            adhyayamId: 's1_ch1',
+            skandhamName: 'Skandham I',
+            adhyayamNumber: 1,
+            slokaCount: 23,
+          ),
+          totalDays: 7,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReaderAssignmentScreen(
+              book: bhagavatam,
+              userProfile: demoUser,
+              session: session,
+              selectedDay: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Add reader to Waitlist
+        final addWlBtn = find.byKey(const Key('desktop_add_waitlist_button'));
+        await tester.ensureVisible(addWlBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(addWlBtn);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('waitlist_name_field')),
+          'Queued Devotee',
+        );
+        await tester.tap(find.byKey(const Key('waitlist_confirm_button')));
+        await tester.pumpAndSettle();
+
+        // Waitlist tab badge updates to Waitlist (1)
+        expect(find.text('Waitlist (1)'), findsOneWidget);
+
+        // Delete assigned reader on s1_ch1 -> 1-tap Promote from Waitlist dialog appears
+        final deleteCh1 = find.descendant(
+          of: find.byKey(const ValueKey('adhyayam_tile_s1_ch1')),
+          matching: find.byTooltip('Delete reader'),
+        );
+        await tester.tap(deleteCh1);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Promote from Waitlist?'), findsOneWidget);
+        await tester.tap(find.text('Queued Devotee'));
+        await tester.pumpAndSettle();
+
+        // Queued Devotee is now assigned to s1_ch1 and waitlist is empty!
+        expect(find.text('Queued Devotee (D)'), findsOneWidget);
+        expect(find.text('Waitlist (0)'), findsOneWidget);
+        expect(await dataService.loadSessionWaitlist(session.id), isEmpty);
       },
     );
   });

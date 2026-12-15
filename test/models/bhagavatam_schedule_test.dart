@@ -59,6 +59,53 @@ void main() {
       }
       expect(seenIds.length, 341);
     });
+
+    test('separate Mahatmyam Eve schedule exposes Day 0 (6 Adhyayams, 504 slokas) plus Days 1–7', () {
+      final schedule = BhagavatamSchedule.getSchedule(
+        includeMahatmyam: true,
+        separateMahatmyamDay: true,
+      );
+      expect(schedule.length, 8);
+      expect(schedule.first.dayNumber, 0);
+      expect(schedule.first.totalAdhyayams, 6);
+      expect(schedule.first.totalSlokas, 504);
+      expect(schedule[1].dayNumber, 1);
+      expect(schedule[1].totalAdhyayams, 51);
+      expect(schedule[1].totalSlokas, 2110);
+      expect(
+        BhagavatamSchedule.totalAdhyayams(
+          includeMahatmyam: true,
+          separateMahatmyamDay: true,
+        ),
+        341,
+      );
+      expect(
+        BhagavatamSchedule.totalSlokas(
+          includeMahatmyam: true,
+          separateMahatmyamDay: true,
+        ),
+        14603,
+      );
+    });
+
+    test('all 45 Important Adhyayams from IMPORTANT SLOKAS LIST.xlsx are present with exact per-day counts', () {
+      final important = BhagavatamSchedule.importantEntries;
+      expect(important.length, 45);
+      final countsByDay = <int, int>{};
+      for (final e in important) {
+        expect(e.isImportant, isTrue);
+        expect(e.importantTitle, isNotNull);
+        countsByDay[e.dayNumber] = (countsByDay[e.dayNumber] ?? 0) + 1;
+      }
+      expect(
+        countsByDay,
+        const {1: 4, 2: 5, 3: 4, 4: 13, 5: 10, 6: 4, 7: 5},
+      );
+      expect(
+        important.firstWhere((e) => e.id == 's10_ch31').importantTitle,
+        'Gopika Geetham',
+      );
+    });
   });
 
   group('BhagavatamSchedule Auto-Suggestion & Fallback Tests', () {

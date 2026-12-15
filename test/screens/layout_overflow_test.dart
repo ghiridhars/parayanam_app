@@ -12,6 +12,7 @@ import 'package:reader_app/screens/book_selection_screen.dart';
 import 'package:reader_app/screens/create_session_screen.dart';
 import 'package:reader_app/screens/day_planning_screen.dart';
 import 'package:reader_app/screens/login_screen.dart';
+import 'package:reader_app/screens/pin_lock_screen.dart';
 import 'package:reader_app/screens/profile_screen.dart';
 import 'package:reader_app/screens/reader_assignment_screen.dart';
 import 'package:reader_app/screens/register_screen.dart';
@@ -304,6 +305,17 @@ void main() {
           tester,
           label: 'RegisterScreen',
           screen: const RegisterScreen(),
+          size: profile.size,
+          platform: profile.platform,
+          textScale: profile.textScale,
+        );
+      });
+
+      testWidgets('PinLockScreen has no overflow on ${profile.name}', (tester) async {
+        await verifyScreenLayout(
+          tester,
+          label: 'PinLockScreen',
+          screen: const PinLockScreen(),
           size: profile.size,
           platform: profile.platform,
           textScale: profile.textScale,

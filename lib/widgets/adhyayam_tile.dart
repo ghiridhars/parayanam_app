@@ -16,6 +16,9 @@ class AdhyayamTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onDelete;
   final Color Function(String categoryId)? categoryColor;
+  final bool selectable;
+  final bool selected;
+  final ValueChanged<bool>? onSelectionChanged;
 
   const AdhyayamTile({
     super.key,
@@ -27,6 +30,9 @@ class AdhyayamTile extends StatelessWidget {
     this.isReadOnly = false,
     this.onTap,
     this.onDelete,
+    this.selectable = false,
+    this.selected = false,
+    this.onSelectionChanged,
   });
 
   static final DateFormat _timeFormat = DateFormat('hh:mm a, MMM dd');
@@ -34,32 +40,61 @@ class AdhyayamTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isAssigned = assignedReader != null;
+    final isSponsor = assignedReader?.isSponsorAssignment ?? false;
     final catId = naturalCategory?.id ?? '';
     final catColor = (categoryColor ?? CategoryColors.forId)(catId);
-    final canTap = !isAssigned && !isReadOnly && onTap != null;
+    final isSelectableRow =
+        selectable && !isAssigned && !isReadOnly && onSelectionChanged != null;
+    final canTap = isSelectableRow || (!isAssigned && !isReadOnly && onTap != null);
 
     final statusLabel = isAssigned
         ? '${assignedReader!.name} (${assignedReader!.categoryId})'
-        : (isReadOnly ? 'Open' : 'Open — tap to assign');
+        : (isReadOnly
+            ? 'Open'
+            : (isSelectableRow
+                ? (selected ? 'Selected for bulk assign' : 'Tap to select')
+                : 'Open — tap to assign'));
+
+    final cardBg = selected && isSelectableRow
+        ? Colors.deepPurple.shade50.withValues(alpha: 0.96)
+        : isAssigned
+            ? (isSponsor
+                ? Colors.amber.shade50.withValues(alpha: 0.96)
+                : Colors.green.shade50.withValues(alpha: 0.96))
+            : Colors.white.withValues(alpha: 0.96);
+
+    final borderColor = selected && isSelectableRow
+        ? Colors.deepPurple
+        : isSuggested
+            ? Colors.blue
+            : isAssigned
+                ? (isSponsor ? Colors.amber.shade600 : Colors.green.shade300)
+                : (entry.isImportant
+                    ? Colors.amber.shade400
+                    : Colors.grey.shade300);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
-      elevation: isSuggested ? 4 : 1,
-      color: isAssigned
-          ? Colors.green.shade50.withValues(alpha: 0.96)
-          : Colors.white.withValues(alpha: 0.96),
+      elevation: (isSuggested || selected) ? 4 : 1,
+      color: cardBg,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-          color: isSuggested
-              ? Colors.blue
-              : (isAssigned ? Colors.green.shade300 : Colors.grey.shade300),
-          width: isSuggested ? 2 : 1,
+          color: borderColor,
+          width: (isSuggested || selected) ? 2 : 1,
         ),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: canTap ? onTap : null,
+        onTap: !canTap
+            ? null
+            : () {
+                if (isSelectableRow) {
+                  onSelectionChanged!(!selected);
+                } else {
+                  onTap?.call();
+                }
+              },
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 72),
           child: Padding(
@@ -67,6 +102,14 @@ class AdhyayamTile extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
+                if (isSelectableRow) ...[
+                  Checkbox(
+                    key: ValueKey('bulk_check_${entry.id}'),
+                    value: selected,
+                    onChanged: (val) => onSelectionChanged!(val ?? false),
+                  ),
+                  const SizedBox(width: 4),
+                ],
                 Expanded(
                   child: MergeSemantics(
                     child: Row(
@@ -80,7 +123,7 @@ class AdhyayamTile extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(horizontal: 6),
                           decoration: BoxDecoration(
                             color: isAssigned
-                                ? Colors.green
+                                ? (isSponsor ? Colors.amber.shade800 : Colors.green)
                                 : Colors.deepPurple.withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(10),
                           ),
@@ -111,17 +154,61 @@ class AdhyayamTile extends StatelessWidget {
                                   color: Colors.black87,
                                 ),
                               ),
+                              if (entry.isImportant) ...[
+                                const SizedBox(height: 4),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.amber.shade100,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: Colors.amber.shade400,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(
+                                        Icons.star,
+                                        size: 16,
+                                        color: Colors.amber.shade900,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          entry.importantTitle!,
+                                          softWrap: true,
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.amber.shade900,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 4),
                               Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Icon(
                                     isAssigned
-                                        ? Icons.check_circle
+                                        ? (isSponsor
+                                            ? Icons.star_rounded
+                                            : Icons.check_circle)
                                         : Icons.radio_button_unchecked,
                                     size: 22,
                                     color: isAssigned
-                                        ? Colors.green.shade700
+                                        ? (isSponsor
+                                            ? Colors.amber.shade800
+                                            : Colors.green.shade700)
                                         : Colors.grey.shade700,
                                   ),
                                   const SizedBox(width: 6),
@@ -134,7 +221,9 @@ class AdhyayamTile extends StatelessWidget {
                                             ? FontWeight.bold
                                             : FontWeight.normal,
                                         color: isAssigned
-                                            ? Colors.green.shade900
+                                            ? (isSponsor
+                                                ? Colors.amber.shade900
+                                                : Colors.green.shade900)
                                             : Colors.grey.shade800,
                                       ),
                                     ),
@@ -143,13 +232,26 @@ class AdhyayamTile extends StatelessWidget {
                               ),
                               if (isAssigned) ...[
                                 const SizedBox(height: 2),
-                                Text(
-                                  _timeFormat
-                                      .format(assignedReader!.punchInTime),
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    color: Colors.grey.shade800,
-                                  ),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    if (isSponsor)
+                                      _pill(
+                                        'Sponsor',
+                                        Colors.amber.shade800,
+                                        Colors.white,
+                                      ),
+                                    Text(
+                                      _timeFormat
+                                          .format(assignedReader!.punchInTime),
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        color: Colors.grey.shade800,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                               if (isSuggested) ...[
