@@ -526,5 +526,91 @@ void main() {
       expect(await dataService.loadSessionWaitlist(session.id), isEmpty);
       expect(session.readerIds, contains('ok-promo'));
     });
+
+    test('updateReaderInSession edits reader in place and swapReaderWithWaitlistEntry swaps atomically', () async {
+      final profile = UserProfile(
+        email: 'edit@example.com',
+        name: 'Coord',
+        passwordHash: 'hash',
+        createdAt: DateTime(2026, 12, 1),
+      );
+      await dataService.setDemoUser(profile);
+
+      var session = makeSession(id: 's-edit-swap', userId: profile.id);
+      await dataService.saveReadingSession(session);
+
+      final r1 = Reader(
+        id: 'r-orig',
+        name: 'Original Reader',
+        categoryId: 'A',
+        punchInTime: DateTime(2026, 12, 11, 8, 0),
+        startLine: 1,
+        endLine: 58,
+        startParagraph: 1,
+        endParagraph: 1,
+        startChapter: 7,
+        endChapter: 7,
+        bookId: 'bhagavatam',
+        dayNumber: 1,
+        sessionId: session.id,
+        adhyayamId: 's1_ch7',
+        skandhamName: 'Skandham I',
+        adhyayamNumber: 7,
+        slokaCount: 58,
+      );
+      session = await dataService.addReaderToSession(session, r1, totalDays: 7);
+
+      // Direct edit in place
+      session = await dataService.updateReaderInSession(
+        session,
+        r1.copyWith(name: 'Edited Reader', categoryId: 'B', isSponsorAssignment: true),
+        totalDays: 7,
+      );
+      var readers = await dataService.loadSessionReaders(session.id);
+      expect(readers.length, 1);
+      expect(readers.first.id, 'r-orig');
+      expect(readers.first.name, 'Edited Reader');
+      expect(readers.first.categoryId, 'B');
+      expect(readers.first.isSponsorAssignment, isTrue);
+
+      // Atomic swap with a waitlist entry
+      final wl = WaitlistEntry(
+        id: 'wl-swap-1',
+        name: 'Waitlist Replacement',
+        dayNumber: 1,
+        preferredCategoryId: 'A',
+        addedAt: DateTime(2026, 12, 11, 9, 0),
+      );
+      await dataService.addSessionWaitlistEntry(session.id, wl);
+
+      final replacement = r1.copyWith(
+        id: 'r-replacement',
+        name: wl.name,
+        categoryId: 'A',
+        isSponsorAssignment: false,
+      );
+      session = await dataService.swapReaderWithWaitlistEntry(
+        session: session,
+        existingReaderId: 'r-orig',
+        waitlistEntryId: wl.id,
+        replacementReader: replacement,
+        totalDays: 7,
+      );
+
+      readers = await dataService.loadSessionReaders(session.id);
+      expect(readers.length, 1);
+      expect(readers.first.id, 'r-replacement');
+      expect(readers.first.name, 'Waitlist Replacement');
+      expect(readers.first.adhyayamId, 's1_ch7');
+      expect(await dataService.loadSessionWaitlist(session.id), isEmpty);
+      expect(session.readerIds, ['r-replacement']);
+
+      // Non-session updateReader works too
+      final standalone = r1.copyWith(id: 'standalone-1', sessionId: null);
+      await dataService.addReader(standalone);
+      await dataService.updateReader(standalone.copyWith(name: 'Standalone Edited'));
+      final standaloneList = await dataService.loadReaders('bhagavatam');
+      expect(standaloneList.first.name, 'Standalone Edited');
+    });
   });
 }

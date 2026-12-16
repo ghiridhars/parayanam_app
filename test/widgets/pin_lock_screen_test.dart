@@ -103,5 +103,63 @@ void main() {
       expect(find.byType(BookSelectionScreen), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('shows Unable to launch app permanently after 3 wrong Organizer Secrets', (tester) async {
+      tester.view.physicalSize = const Size(400, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final service = PinAuthService(
+        requiredActivationHash: PinAuthService.sha256Hex('GURUVAYUR-2026'),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(home: PinLockScreen(pinAuthService: service)),
+      );
+      await tester.pumpAndSettle();
+
+      for (int i = 1; i <= 3; i++) {
+        await tester.enterText(
+          find.byKey(const Key('activation_code_field')),
+          'WRONG-$i',
+        );
+        await tester.tap(find.byKey(const Key('activate_app_button')));
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.byKey(const Key('activation_blocked_banner')), findsOneWidget);
+      expect(find.text('Unable to launch app'), findsOneWidget);
+      expect(find.byKey(const Key('activation_code_field')), findsNothing);
+      expect(find.byKey(const Key('activate_app_button')), findsNothing);
+
+      // Re-launching PinLockScreen on the same device remains permanently blocked
+      await tester.pumpWidget(
+        MaterialApp(home: PinLockScreen(pinAuthService: service)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('activation_blocked_banner')), findsOneWidget);
+      expect(find.text('Unable to launch app'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('renders taller tablet PIN keys on 800x1280 Android tablet without overflow', (tester) async {
+      tester.view.physicalSize = const Size(800, 1280);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final service = PinAuthService(requiredActivationHash: '');
+      await service.setPin('1234');
+
+      await tester.pumpWidget(
+        MaterialApp(home: PinLockScreen(pinAuthService: service)),
+      );
+      await tester.pumpAndSettle();
+
+      final keySize = tester.getSize(find.byKey(const Key('pin_key_1')));
+      expect(keySize.height, greaterThanOrEqualTo(64));
+      expect(tester.takeException(), isNull);
+    });
   });
 }

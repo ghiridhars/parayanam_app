@@ -3,9 +3,44 @@ import 'package:flutter/material.dart';
 import '../core/theme/category_colors.dart';
 import '../core/utils/validators.dart';
 import '../models/bhagavatam_schedule.dart';
+import '../models/reader.dart';
 import '../models/reader_category.dart';
+import '../models/waitlist_entry.dart';
 
 typedef QuickAssignResult = ({String name, ReaderCategory category});
+
+typedef EditAssignedReaderResult = ({
+  String name,
+  ReaderCategory category,
+  bool isSponsorAssignment,
+  String? swappedWaitlistEntryId,
+});
+
+/// Dialog shown when editing an already-assigned Adhyayam row: lets the admin
+/// rename the reader, adjust capacity/Sponsor tag, or swap directly with a
+/// waitlisted reader without deleting first.
+Future<EditAssignedReaderResult?> showEditAssignedReaderDialog(
+  BuildContext context, {
+  required AdhyayamEntry entry,
+  required Reader currentReader,
+  required List<ReaderCategory> categories,
+  List<WaitlistEntry> dayWaitlist = const [],
+  Color Function(String categoryId)? categoryColor,
+}) {
+  if (categories.isEmpty) {
+    return Future<EditAssignedReaderResult?>.value(null);
+  }
+  return showDialog<EditAssignedReaderResult>(
+    context: context,
+    builder: (dialogContext) => _EditAssignedReaderDialog(
+      entry: entry,
+      currentReader: currentReader,
+      categories: categories,
+      dayWaitlist: dayWaitlist,
+      categoryColor: categoryColor ?? CategoryColors.forId,
+    ),
+  );
+}
 
 /// Dialog shown when tapping an open Adhyayam row: asks for the reader name
 /// and lets the admin confirm or change the pre-derived category.
@@ -174,6 +209,258 @@ class _QuickAssignDialogState extends State<_QuickAssignDialog> {
           onPressed: _confirm,
           style: ElevatedButton.styleFrom(minimumSize: const Size(96, 48)),
           child: const Text('Assign', style: TextStyle(fontSize: 18)),
+        ),
+      ],
+    );
+  }
+}
+
+class _EditAssignedReaderDialog extends StatefulWidget {
+  final AdhyayamEntry entry;
+  final Reader currentReader;
+  final List<ReaderCategory> categories;
+  final List<WaitlistEntry> dayWaitlist;
+  final Color Function(String categoryId) categoryColor;
+
+  const _EditAssignedReaderDialog({
+    required this.entry,
+    required this.currentReader,
+    required this.categories,
+    required this.dayWaitlist,
+    required this.categoryColor,
+  });
+
+  @override
+  State<_EditAssignedReaderDialog> createState() =>
+      _EditAssignedReaderDialogState();
+}
+
+class _EditAssignedReaderDialogState extends State<_EditAssignedReaderDialog> {
+  late final TextEditingController _nameController;
+  late String _selectedCategoryId;
+  late bool _isSponsor;
+  String? _swappedWaitlistEntryId;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.currentReader.name);
+    final currentCatId = widget.currentReader.categoryId;
+    final hasCurrent = widget.categories.any((c) => c.id == currentCatId);
+    _selectedCategoryId =
+        hasCurrent ? currentCatId : widget.categories.first.id;
+    _isSponsor = widget.currentReader.isSponsorAssignment;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  void _selectWaitlistSwap(WaitlistEntry entry) {
+    setState(() {
+      _nameController.text = entry.name;
+      if (entry.preferredCategoryId != null &&
+          widget.categories.any((c) => c.id == entry.preferredCategoryId)) {
+        _selectedCategoryId = entry.preferredCategoryId!;
+      }
+      _isSponsor = false;
+      _swappedWaitlistEntryId = entry.id;
+      _errorText = null;
+    });
+  }
+
+  void _confirm() {
+    final name = _nameController.text.trim();
+    final error = Validators.readerName(name);
+    if (error != null) {
+      setState(() => _errorText = error);
+      return;
+    }
+    final category = widget.categories.firstWhere(
+      (c) => c.id == _selectedCategoryId,
+      orElse: () => widget.categories.first,
+    );
+    Navigator.of(context).pop((
+      name: name,
+      category: category,
+      isSponsorAssignment: _isSponsor,
+      swappedWaitlistEntryId: _swappedWaitlistEntryId,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final showSponsorToggle =
+        widget.entry.isImportant || widget.currentReader.isSponsorAssignment;
+
+    return AlertDialog(
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Edit Assigned Reader',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${widget.entry.fullTitle} • ${widget.entry.slokaCount} slokas',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const Key('edit_reader_name_field'),
+              controller: _nameController,
+              autofocus: true,
+              style: const TextStyle(fontSize: 18),
+              textCapitalization: TextCapitalization.words,
+              decoration: InputDecoration(
+                labelText: 'Reader Name',
+                labelStyle: const TextStyle(fontSize: 16),
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.person),
+                errorText: _errorText,
+                errorStyle: const TextStyle(fontSize: 14),
+              ),
+              onChanged: (_) {
+                if (_errorText != null || _swappedWaitlistEntryId != null) {
+                  setState(() {
+                    _errorText = null;
+                    _swappedWaitlistEntryId = null;
+                  });
+                }
+              },
+              onSubmitted: (_) => _confirm(),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Reader capacity',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: widget.categories.map((cat) {
+                final selected = _selectedCategoryId == cat.id;
+                final color = widget.categoryColor(cat.id);
+                return ChoiceChip(
+                  key: Key('quick_category_chip_${cat.id}'),
+                  selected: selected,
+                  selectedColor: color,
+                  backgroundColor: color.withValues(alpha: 0.12),
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  label: Text(
+                    '${cat.id} (${cat.rangeLabel})',
+                    softWrap: true,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: selected ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                  onSelected: (_) =>
+                      setState(() => _selectedCategoryId = cat.id),
+                );
+              }).toList(),
+            ),
+            if (showSponsorToggle) ...[
+              const SizedBox(height: 12),
+              SwitchListTile(
+                key: const Key('edit_sponsor_switch'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Sponsor assignment',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+                subtitle: const Text(
+                  'Highlights this slot with the Sponsor badge',
+                  style: TextStyle(fontSize: 13),
+                ),
+                value: _isSponsor,
+                onChanged: (value) => setState(() => _isSponsor = value),
+              ),
+            ],
+            if (widget.dayWaitlist.isNotEmpty) ...[
+              const Divider(height: 24),
+              const Text(
+                'Or Swap from Waitlist',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Tap a waitlisted reader to replace this slot in one step:',
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: widget.dayWaitlist.map((w) {
+                  final isSelectedSwap = _swappedWaitlistEntryId == w.id;
+                  return ActionChip(
+                    key: Key('swap_waitlist_chip_${w.id}'),
+                    avatar: Icon(
+                      isSelectedSwap
+                          ? Icons.check_circle
+                          : Icons.swap_horiz_rounded,
+                      size: 18,
+                      color: isSelectedSwap
+                          ? Colors.deepPurple.shade800
+                          : Colors.deepPurple,
+                    ),
+                    backgroundColor: isSelectedSwap
+                        ? Colors.deepPurple.shade100
+                        : Colors.deepPurple.shade50,
+                    side: BorderSide(
+                      color: isSelectedSwap
+                          ? Colors.deepPurple
+                          : Colors.deepPurple.shade200,
+                      width: isSelectedSwap ? 1.5 : 1,
+                    ),
+                    label: Text(
+                      w.preferredCategoryId != null
+                          ? '${w.name} (${w.preferredCategoryId})'
+                          : w.name,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.deepPurple.shade900,
+                      ),
+                    ),
+                    onPressed: () => _selectWaitlistSwap(w),
+                  );
+                }).toList(),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel', style: TextStyle(fontSize: 16)),
+        ),
+        ElevatedButton(
+          key: const Key('edit_reader_save_button'),
+          onPressed: _confirm,
+          style: ElevatedButton.styleFrom(minimumSize: const Size(96, 48)),
+          child: Text(
+            _swappedWaitlistEntryId != null ? 'Swap & Save' : 'Save',
+            style: const TextStyle(fontSize: 18),
+          ),
         ),
       ],
     );

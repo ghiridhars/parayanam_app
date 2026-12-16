@@ -47,8 +47,9 @@ enum _AdhyayamFilter { all, open, assigned, important }
 enum _DayViewTab { schedule, waitlist }
 
 class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
-  static const double _wideBreakpoint = 900;
-  static const double _wideMaxWidth = 1200;
+  static const double _wideBreakpoint = 1080;
+  static const double _wideMaxWidth = 1320;
+  static const double _narrowMaxWidth = 920;
   static const double _wideLeftPaneWidth = 420;
 
   final DataService _dataService = DataService();
@@ -504,6 +505,133 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
           backgroundColor: Colors.red,
         ),
       );
+    }
+  }
+
+  Future<void> _editReader(AdhyayamEntry entry, Reader currentReader) async {
+    if (_effectiveReadOnly || _categories.isEmpty) return;
+
+    final result = await showEditAssignedReaderDialog(
+      context,
+      entry: entry,
+      currentReader: currentReader,
+      categories: _categories,
+      dayWaitlist: _dayWaitlist,
+    );
+    if (result == null || !mounted) return;
+
+    try {
+      if (result.swappedWaitlistEntryId != null && _session != null) {
+        final replacement = Reader(
+          id: '${DateTime.now().microsecondsSinceEpoch}-${_allReaders.length}',
+          name: result.name,
+          categoryId: result.category.id,
+          punchInTime: DateTime.now(),
+          startLine: 1,
+          endLine: entry.slokaCount,
+          startParagraph: 1,
+          endParagraph: 1,
+          startChapter: entry.adhyayamNumber,
+          endChapter: entry.adhyayamNumber,
+          bookId: widget.book.id,
+          dayNumber: _currentDay,
+          sessionId: _session!.id,
+          adhyayamId: entry.id,
+          skandhamName: entry.skandhamName,
+          adhyayamNumber: entry.adhyayamNumber,
+          slokaCount: entry.slokaCount,
+          isSponsorAssignment: result.isSponsorAssignment,
+        );
+        _session = await _dataService.swapReaderWithWaitlistEntry(
+          session: _session!,
+          existingReaderId: currentReader.id,
+          waitlistEntryId: result.swappedWaitlistEntryId!,
+          replacementReader: replacement,
+          totalDays: widget.book.totalDays,
+        );
+        await _loadData();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                '${replacement.name} swapped into ${entry.fullTitle} (${entry.slokaCount} slokas)',
+              ),
+              backgroundColor: Colors.green,
+            ),
+          );
+        return;
+      }
+
+      final updated = currentReader.copyWith(
+        name: result.name,
+        categoryId: result.category.id,
+        isSponsorAssignment: result.isSponsorAssignment,
+      );
+      if (_session != null) {
+        _session = await _dataService.updateReaderInSession(
+          _session!,
+          updated,
+          totalDays: widget.book.totalDays,
+        );
+      } else {
+        await _dataService.updateReader(updated);
+      }
+      await _loadData();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Updated ${entry.fullTitle} to ${updated.name} (${updated.categoryId})',
+            ),
+            backgroundColor: Colors.green,
+          ),
+        );
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to update reader', e, stackTrace);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to update reader: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<String?> _submitWaitlistFromForm(
+    String name,
+    String? preferredCategoryId,
+  ) async {
+    if (_effectiveReadOnly) return 'This day is read-only.';
+    if (_session == null) return 'Waitlist is only available inside a session.';
+
+    try {
+      final entry = WaitlistEntry(
+        id: 'wl-${DateTime.now().microsecondsSinceEpoch}-${_dayWaitlist.length}',
+        name: name,
+        dayNumber: _currentDay,
+        preferredCategoryId: preferredCategoryId,
+        addedAt: DateTime.now(),
+      );
+      await _dataService.addSessionWaitlistEntry(_session!.id, entry);
+      await _loadData();
+      if (!mounted) return null;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('${entry.name} added to waitlist'),
+            backgroundColor: Colors.deepPurple,
+          ),
+        );
+      return null;
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to add to waitlist', e, stackTrace);
+      return 'Failed to add to waitlist: $e';
     }
   }
 
@@ -1066,7 +1194,7 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
     );
   }
 
-  Future<void> _openAddReaderSheet() async {
+  Future<void> _openAddReaderSheet({bool initialWaitlistMode = false}) async {
     if (_effectiveReadOnly) return;
 
     await showModalBottomSheet<void>(
@@ -1088,7 +1216,9 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        'Add Reader • Day $_currentDay',
+                        initialWaitlistMode
+                            ? 'Add to Waitlist • Day $_currentDay'
+                            : 'Add Reader • Day $_currentDay',
                         style: const TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.bold,
@@ -1113,6 +1243,7 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                     unassigned: _unassignedAdhyayams,
                     currentDay: _currentDay,
                     totalDays: widget.book.totalDays,
+                    initialWaitlistMode: initialWaitlistMode,
                     onSelectedAdhyayamChanged: _onSuggestedChanged,
                     onGoToNextDay: () {
                       Navigator.of(sheetContext).pop();
@@ -1129,6 +1260,18 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                       }
                       return error;
                     },
+                    onSubmitWaitlist: _session == null
+                        ? null
+                        : (name, preferredCategoryId) async {
+                            final error = await _submitWaitlistFromForm(
+                              name,
+                              preferredCategoryId,
+                            );
+                            if (error == null && sheetContext.mounted) {
+                              Navigator.of(sheetContext).pop();
+                            }
+                            return error;
+                          },
                   ),
                 ),
               ),
@@ -1549,6 +1692,7 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
             }
           : null,
       onTap: () => _onTapOpenAdhyayam(entry),
+      onEdit: reader == null ? null : () => _editReader(entry, reader),
       onDelete: reader == null ? null : () => _deleteReader(reader),
     );
   }
@@ -1568,71 +1712,193 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
     );
   }
 
+  Widget _buildTopActionBar(BuildContext context) {
+    if (_effectiveReadOnly) return const SizedBox.shrink();
+
+    final primary = Theme.of(context).colorScheme.primary;
+
+    if (_isMahatmyamDay) {
+      final count = _bulkSelectedIds.length;
+      if (_openCount == 0 && _session == null) {
+        return const SizedBox.shrink();
+      }
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        child: Row(
+          children: [
+            if (_openCount > 0)
+              Expanded(
+                flex: 3,
+                child: OutlinedButton.icon(
+                  key: const Key('top_bulk_assign_button'),
+                  onPressed: _openBulkAssignSheet,
+                  icon: const Icon(Icons.playlist_add_check, size: 22),
+                  label: Text(
+                    count > 0 ? 'Assign Selected ($count)' : 'Bulk Assign',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 52),
+                    backgroundColor: Colors.amber.shade50,
+                    foregroundColor: Colors.amber.shade900,
+                    side: BorderSide(color: Colors.amber.shade700, width: 1.5),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+            if (_openCount > 0 && _session != null) const SizedBox(width: 10),
+            if (_session != null)
+              Expanded(
+                flex: _openCount > 0 ? 2 : 1,
+                child: OutlinedButton.icon(
+                  key: const Key('top_add_waitlist_button'),
+                  onPressed: _addToWaitlist,
+                  icon: const Icon(Icons.hourglass_top, size: 20),
+                  label: const Text(
+                    'Waitlist',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 52),
+                    backgroundColor: Colors.deepPurple.shade50,
+                    foregroundColor: Colors.deepPurple.shade800,
+                    side: const BorderSide(color: Colors.deepPurple, width: 1.5),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    final waitlistDefault =
+        _session != null && (_openCount == 0 || _activeTab == _DayViewTab.waitlist);
+    if (_openCount == 0 && _session == null) {
+      return const SizedBox.shrink();
+    }
+
+    final accentColor = waitlistDefault ? Colors.deepPurple : primary;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: SizedBox(
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          key: const Key('top_add_reader_button'),
+          onPressed: () =>
+              _openAddReaderSheet(initialWaitlistMode: waitlistDefault),
+          icon: Icon(
+            waitlistDefault ? Icons.person_add_alt_1 : Icons.person_add,
+            size: 22,
+          ),
+          label: Text(
+            waitlistDefault ? 'Add to Waitlist' : 'Add Reader',
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(52),
+            backgroundColor: waitlistDefault
+                ? Colors.deepPurple.shade50
+                : Colors.white.withValues(alpha: 0.96),
+            foregroundColor: accentColor,
+            side: BorderSide(color: accentColor, width: 1.5),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildNarrowCanonical(BuildContext context) {
     final schedule = _daySchedule;
     final entries = _filteredAdhyayams();
     final filteredWaitlist = _filteredWaitlist();
     final extent = 44 + MediaQuery.textScalerOf(context).scale(18) * 1.45;
-    final hasFab = _buildMobileFab(context) != null;
 
     return Column(
       children: [
         _buildInlineSearchBar(),
         Expanded(
-          child: CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(
-                child: Column(
-                  children: [
-                    if (_effectiveReadOnly) _buildReadOnlyBanner(),
-                    _buildDayHeaderCard(showProgressBar: false),
-                    if (!_effectiveReadOnly && _openCount == 0)
-                      _buildMobileDayCompleteBanner(),
-                  ],
-                ),
-              ),
-              SliverPersistentHeader(
-                pinned: true,
-                delegate: _PinnedSummaryDelegate(
-                  extent: extent,
-                  title:
-                      '${BhagavatamSchedule.dayLabel(_currentDay)} • $_assignedCount / ${schedule.totalAdhyayams} assigned',
-                  progress:
-                      _safeProgress(_assignedCount, schedule.totalAdhyayams),
-                  complete: _openCount == 0,
-                ),
-              ),
-              SliverToBoxAdapter(child: _buildTabSwitcher()),
-              if (_activeTab == _DayViewTab.waitlist)
-                SliverPadding(
-                  padding: EdgeInsets.only(top: 8, bottom: hasFab ? 96 : 24),
-                  sliver: SliverToBoxAdapter(
-                    child: WaitlistListView(
-                      entries: filteredWaitlist,
-                      hasOpenAdhyayams: _openCount > 0,
-                      isReadOnly: _effectiveReadOnly,
-                      onAddToWaitlist: _addToWaitlist,
-                      onPromote: _promoteWaitlistEntryManually,
-                      onRemove: _removeFromWaitlist,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: _narrowMaxWidth),
+              child: CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Column(
+                      children: [
+                        if (_effectiveReadOnly) _buildReadOnlyBanner(),
+                        _buildTopActionBar(context),
+                        _buildDayHeaderCard(showProgressBar: false),
+                        if (!_effectiveReadOnly && _openCount == 0)
+                          _buildMobileDayCompleteBanner(),
+                      ],
                     ),
                   ),
-                )
-              else ...[
-                SliverToBoxAdapter(child: _buildFilterChips()),
-                if (entries.isEmpty)
-                  SliverToBoxAdapter(child: _buildEmptyFilterMessage())
-                else
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(16, 0, 16, hasFab ? 96 : 24),
-                    sliver: SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) => _buildAdhyayamTile(entries[index]),
-                        childCount: entries.length,
+                  SliverPersistentHeader(
+                    pinned: true,
+                    delegate: _PinnedSummaryDelegate(
+                      extent: extent,
+                      title:
+                          '${BhagavatamSchedule.dayLabel(_currentDay)} • $_assignedCount / ${schedule.totalAdhyayams} assigned',
+                      progress:
+                          _safeProgress(_assignedCount, schedule.totalAdhyayams),
+                      complete: _openCount == 0,
+                    ),
+                  ),
+                  SliverToBoxAdapter(child: _buildTabSwitcher()),
+                  if (_activeTab == _DayViewTab.waitlist)
+                    SliverPadding(
+                      padding: const EdgeInsets.only(top: 8, bottom: 24),
+                      sliver: SliverToBoxAdapter(
+                        child: WaitlistListView(
+                          entries: filteredWaitlist,
+                          hasOpenAdhyayams: _openCount > 0,
+                          isReadOnly: _effectiveReadOnly,
+                          onAddToWaitlist: () =>
+                              _openAddReaderSheet(initialWaitlistMode: true),
+                          onPromote: _promoteWaitlistEntryManually,
+                          onRemove: _removeFromWaitlist,
+                        ),
                       ),
-                    ),
-                  ),
-              ],
-            ],
+                    )
+                  else ...[
+                    SliverToBoxAdapter(child: _buildFilterChips()),
+                    if (entries.isEmpty)
+                      SliverToBoxAdapter(child: _buildEmptyFilterMessage())
+                    else
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                        sliver: SliverList(
+                          delegate: SliverChildBuilderDelegate(
+                            (context, index) => _buildAdhyayamTile(entries[index]),
+                            childCount: entries.length,
+                          ),
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ],
@@ -1698,44 +1964,47 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                                         ),
                                       )
                                     else
-                                      AssignReaderForm(
-                                        key: ValueKey(
-                                          'inline_form_$_currentDay',
+                                        AssignReaderForm(
+                                          key: ValueKey(
+                                            'inline_form_$_currentDay',
+                                          ),
+                                          categories: _categories,
+                                          unassigned: _unassignedAdhyayams,
+                                          currentDay: _currentDay,
+                                          totalDays: widget.book.totalDays,
+                                          onSelectedAdhyayamChanged:
+                                              _onSuggestedChanged,
+                                          onGoToNextDay: _goToNextDay,
+                                          onSubmit: (name, category, entry) =>
+                                              _assignAdhyayam(
+                                            name: name,
+                                            category: category,
+                                            entry: entry,
+                                          ),
+                                          onSubmitWaitlist: _session == null
+                                              ? null
+                                              : _submitWaitlistFromForm,
                                         ),
-                                        categories: _categories,
-                                        unassigned: _unassignedAdhyayams,
-                                        currentDay: _currentDay,
-                                        totalDays: widget.book.totalDays,
-                                        onSelectedAdhyayamChanged:
-                                            _onSuggestedChanged,
-                                        onGoToNextDay: _goToNextDay,
-                                        onSubmit: (name, category, entry) =>
-                                            _assignAdhyayam(
-                                          name: name,
-                                          category: category,
-                                          entry: entry,
+                                      if (_session != null && _isMahatmyamDay) ...[
+                                        const SizedBox(height: 12),
+                                        OutlinedButton.icon(
+                                          key: const Key(
+                                            'desktop_add_waitlist_button',
+                                          ),
+                                          onPressed: _addToWaitlist,
+                                          icon: const Icon(
+                                            Icons.person_add_alt_1,
+                                          ),
+                                          label: Text(
+                                            'Add to Waitlist (${_dayWaitlist.length})',
+                                            style: const TextStyle(fontSize: 16),
+                                          ),
+                                          style: OutlinedButton.styleFrom(
+                                            minimumSize:
+                                                const Size.fromHeight(44),
+                                          ),
                                         ),
-                                      ),
-                                    if (_session != null) ...[
-                                      const SizedBox(height: 12),
-                                      OutlinedButton.icon(
-                                        key: const Key(
-                                          'desktop_add_waitlist_button',
-                                        ),
-                                        onPressed: _addToWaitlist,
-                                        icon: const Icon(
-                                          Icons.person_add_alt_1,
-                                        ),
-                                        label: Text(
-                                          'Add to Waitlist (${_dayWaitlist.length})',
-                                          style: const TextStyle(fontSize: 16),
-                                        ),
-                                        style: OutlinedButton.styleFrom(
-                                          minimumSize:
-                                              const Size.fromHeight(44),
-                                        ),
-                                      ),
-                                    ],
+                                      ],
                                   ],
                                 ),
                               ),
@@ -1787,72 +2056,6 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget? _buildMobileFab(BuildContext context) {
-    final isWide = MediaQuery.sizeOf(context).width >= _wideBreakpoint;
-    if (!_isCanonicalBook || _effectiveReadOnly || isWide) return null;
-
-    final maxLabelWidth =
-        (MediaQuery.sizeOf(context).width - 104).clamp(100.0, 320.0);
-
-    Widget buildExtended({
-      required Key key,
-      required VoidCallback onPressed,
-      required IconData icon,
-      required String label,
-    }) {
-      return FloatingActionButton.extended(
-        key: key,
-        onPressed: onPressed,
-        icon: Icon(icon),
-        label: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: maxLabelWidth),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(label, style: const TextStyle(fontSize: 18)),
-          ),
-        ),
-      );
-    }
-
-    if (_activeTab == _DayViewTab.waitlist && _session != null) {
-      return buildExtended(
-        key: const Key('add_waitlist_fab'),
-        onPressed: _addToWaitlist,
-        icon: const Icon(Icons.person_add_alt_1).icon!,
-        label: 'Add to Waitlist',
-      );
-    }
-
-    if (_openCount == 0) {
-      if (_session != null) {
-        return buildExtended(
-          key: const Key('add_waitlist_fab'),
-          onPressed: _addToWaitlist,
-          icon: Icons.person_add_alt_1,
-          label: 'Add to Waitlist',
-        );
-      }
-      return null;
-    }
-
-    if (_isMahatmyamDay) {
-      final count = _bulkSelectedIds.length;
-      return buildExtended(
-        key: const Key('bulk_assign_fab'),
-        onPressed: _openBulkAssignSheet,
-        icon: Icons.playlist_add_check,
-        label: count > 0 ? 'Assign Selected ($count)' : 'Bulk Assign',
-      );
-    }
-
-    return buildExtended(
-      key: const Key('add_reader_fab'),
-      onPressed: _openAddReaderSheet,
-      icon: Icons.add,
-      label: 'Add Reader',
     );
   }
 
@@ -1958,8 +2161,6 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
             ),
         ],
       ),
-      floatingActionButton: _buildMobileFab(context),
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       body: Container(
         width: double.infinity,
         height: double.infinity,

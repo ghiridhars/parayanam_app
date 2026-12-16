@@ -59,36 +59,79 @@ void main() {
       expect((await service.verifyPin('9999')).success, isTrue);
     });
 
-    test('applies exponential brute-force cooldown after 5 consecutive failures', () async {
-      var now = DateTime(2026, 12, 15, 8, 0, 0);
+    test('bypasses Organizer Secret when activationGateEnabled is false', () async {
+      final expectedHash = PinAuthService.sha256Hex('SAPTAHAM-2026');
       final service = PinAuthService(
-        requiredActivationHash: '',
-        clock: () => now,
+        activationGateEnabled: false,
+        requiredActivationHash: expectedHash,
       );
+
+      expect(service.requiresActivation, isFalse);
+      expect(await service.isActivated(), isTrue);
+      expect(await service.isActivationBlocked(), isFalse);
+    });
+
+    test('supports plain Organizer Secret fallback for local builds', () async {
+      final service = PinAuthService(
+        activationGateEnabled: true,
+        requiredActivationHash: '',
+        requiredActivationPlain: 'LOCAL-SECRET-2026',
+      );
+
+      expect(service.requiresActivation, isTrue);
+      expect(await service.isActivated(), isFalse);
+      final ok = await service.verifyActivationCode('LOCAL-SECRET-2026');
+      expect(ok.success, isTrue);
+      expect(ok.blocked, isFalse);
+      expect(await service.isActivated(), isTrue);
+    });
+
+    test('permanently blocks installation after 3 wrong Organizer Secret attempts (no cooldown timer)', () async {
+      final expectedHash = PinAuthService.sha256Hex('SAPTAHAM-2026');
+      final service = PinAuthService(requiredActivationHash: expectedHash);
+
+      // Attempt 1 & 2: rejected with attempts remaining, not yet blocked
+      final a1 = await service.verifyActivationCode('WRONG-1');
+      expect(a1.success, isFalse);
+      expect(a1.blocked, isFalse);
+      expect(a1.error, contains('2 attempts left'));
+      expect(await service.isActivationBlocked(), isFalse);
+
+      final a2 = await service.verifyActivationCode('WRONG-2');
+      expect(a2.success, isFalse);
+      expect(a2.blocked, isFalse);
+      expect(a2.error, contains('1 attempt left'));
+      expect(await service.isActivationBlocked(), isFalse);
+
+      // Attempt 3: permanently blocked
+      final a3 = await service.verifyActivationCode('WRONG-3');
+      expect(a3.success, isFalse);
+      expect(a3.blocked, isTrue);
+      expect(a3.error, contains('Unable to launch app'));
+      expect(await service.isActivationBlocked(), isTrue);
+      expect(await service.isActivated(), isFalse);
+
+      // Subsequent attempt even with valid secret stays blocked
+      final retry = await service.verifyActivationCode('SAPTAHAM-2026');
+      expect(retry.success, isFalse);
+      expect(retry.blocked, isTrue);
+      expect(await service.isActivated(), isFalse);
+    });
+
+    test('daily 4-digit PIN rejects wrong PIN cleanly without exponential lockout', () async {
+      final service = PinAuthService(requiredActivationHash: '');
       await service.setPin('1234');
 
-      // 4 failures: no lockout yet
-      for (int i = 0; i < 4; i++) {
+      for (int i = 0; i < 6; i++) {
         final res = await service.verifyPin('9999');
         expect(res.success, isFalse);
-        expect(res.lockout, isNull);
+        expect(res.blocked, isFalse);
+        expect(res.error, 'Incorrect PIN. Please try again.');
       }
 
-      // 5th failure triggers 30s lockout
-      final fifth = await service.verifyPin('9999');
-      expect(fifth.success, isFalse);
-      expect(fifth.lockout, const Duration(seconds: 30));
-
-      // Even correct PIN is rejected while locked out
-      final blocked = await service.verifyPin('1234');
-      expect(blocked.success, isFalse);
-      expect(blocked.error, contains('Locked out'));
-
-      // Advance clock past 30s -> valid PIN succeeds and resets failure count
-      now = now.add(const Duration(seconds: 31));
-      final unlocked = await service.verifyPin('1234');
-      expect(unlocked.success, isTrue);
-      expect(await service.remainingLockout(), isNull);
+      final ok = await service.verifyPin('1234');
+      expect(ok.success, isTrue);
+      expect(ok.blocked, isFalse);
     });
   });
 }

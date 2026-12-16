@@ -234,12 +234,13 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Mobile shows the FAB and no inline form
-        expect(find.byKey(const Key('add_reader_fab')), findsOneWidget);
+        // Mobile shows the top bordered Add Reader button (no floating FAB) and no inline form
+        expect(find.byKey(const Key('top_add_reader_button')), findsOneWidget);
+        expect(find.byType(FloatingActionButton), findsNothing);
         expect(find.byType(AssignReaderForm), findsNothing);
 
         // 1. Add Reader sheet: Category A (50+) auto-suggests Skandham I, Adhyayam 7 (58 lines)
-        await tester.tap(find.byKey(const Key('add_reader_fab')));
+        await tester.tap(find.byKey(const Key('top_add_reader_button')));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const Key('assign_reader_name_field')),
@@ -384,7 +385,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('add_reader_fab')), findsNothing);
+        expect(find.byKey(const Key('top_add_reader_button')), findsNothing);
+        expect(find.byType(FloatingActionButton), findsNothing);
         expect(find.byType(AssignReaderForm), findsOneWidget);
         expect(find.text('Skandham I • Adhyayam 1'), findsOneWidget);
 
@@ -436,7 +438,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('add_reader_fab')), findsNothing);
+        expect(find.byKey(const Key('top_add_reader_button')), findsNothing);
+        expect(find.byType(FloatingActionButton), findsNothing);
         expect(find.byType(AssignReaderForm), findsNothing);
 
         await tester.scrollUntilVisible(
@@ -496,6 +499,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(ProfileScreen), findsOneWidget);
+      expect(find.byKey(const Key('activation_status_badge')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -1209,18 +1213,21 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Add reader to Waitlist
-        final addWlBtn = find.byKey(const Key('desktop_add_waitlist_button'));
-        await tester.ensureVisible(addWlBtn);
-        await tester.pumpAndSettle();
-        await tester.tap(addWlBtn);
-        await tester.pumpAndSettle();
-
+        // Add reader to Waitlist directly via Waitlist category chip inside AssignReaderForm
         await tester.enterText(
-          find.byKey(const Key('waitlist_name_field')),
+          find.byKey(const Key('assign_reader_name_field')),
           'Queued Devotee',
         );
-        await tester.tap(find.byKey(const Key('waitlist_confirm_button')));
+        final wlChip = find.byKey(const Key('category_chip_WAITLIST'));
+        await tester.ensureVisible(wlChip);
+        await tester.pumpAndSettle();
+        await tester.tap(wlChip);
+        await tester.pumpAndSettle();
+
+        final submitWlBtn = find.byKey(const Key('assign_reader_button'));
+        await tester.ensureVisible(submitWlBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(submitWlBtn);
         await tester.pumpAndSettle();
 
         // Waitlist tab badge updates to Waitlist (1)
@@ -1244,6 +1251,114 @@ void main() {
         expect(find.text('Queued Devotee (D)'), findsOneWidget);
         expect(find.text('Waitlist (0)'), findsOneWidget);
         expect(await dataService.loadSessionWaitlist(session.id), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'Direct Edit Assigned Reader updates reader in place and supports 1-tap Swap from Waitlist without deleting',
+      (tester) async {
+        tester.view.physicalSize = const Size(800, 1280);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final session = await seedSaptahamSession('saptaham-direct-edit');
+        await dataService.addReaderToSession(
+          session,
+          Reader(
+            id: 'edit-r1',
+            name: 'Old Reader',
+            categoryId: 'D',
+            punchInTime: DateTime(2026, 12, 11, 8, 0),
+            startLine: 1,
+            endLine: 23,
+            startParagraph: 1,
+            endParagraph: 1,
+            startChapter: 1,
+            endChapter: 1,
+            bookId: bhagavatam.id,
+            dayNumber: 1,
+            sessionId: session.id,
+            adhyayamId: 's1_ch1',
+            skandhamName: 'Skandham I',
+            adhyayamNumber: 1,
+            slokaCount: 23,
+          ),
+          totalDays: 7,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReaderAssignmentScreen(
+              book: bhagavatam,
+              userProfile: demoUser,
+              session: session,
+              selectedDay: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Android tablet portrait (800x1280) shows uncluttered single-column view with top Add Reader button
+        expect(find.byKey(const Key('top_add_reader_button')), findsOneWidget);
+        expect(find.byType(FloatingActionButton), findsNothing);
+
+        // 1. Add a waitlisted reader using the top Add Reader sheet -> Waitlist category chip
+        await tester.tap(find.byKey(const Key('top_add_reader_button')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('assign_reader_name_field')),
+          'Standby Devotee',
+        );
+        await tester.tap(find.byKey(const Key('category_chip_WAITLIST')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('assign_reader_button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Waitlist (1)'), findsOneWidget);
+
+        // 2. Direct Edit on s1_ch1 -> rename to "Renamed Reader" & category C
+        final editCh1 = find.descendant(
+          of: find.byKey(const ValueKey('adhyayam_tile_s1_ch1')),
+          matching: find.byTooltip('Edit reader'),
+        );
+        await tester.ensureVisible(editCh1);
+        await tester.pumpAndSettle();
+        await tester.tap(editCh1);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('edit_reader_name_field')),
+          'Renamed Reader',
+        );
+        await tester.tap(find.byKey(const Key('quick_category_chip_C')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('edit_reader_save_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Renamed Reader (C)'), findsOneWidget);
+        expect(find.text('Old Reader (D)'), findsNothing);
+
+        // 3. Direct Edit on s1_ch1 again -> 1-tap swap with Standby Devotee from Waitlist
+        await tester.tap(editCh1);
+        await tester.pumpAndSettle();
+        final swapChip = find.text('Standby Devotee');
+        await tester.ensureVisible(swapChip);
+        await tester.tap(swapChip);
+        await tester.pumpAndSettle();
+        expect(find.text('Swap & Save'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('edit_reader_save_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Standby Devotee (C)'), findsOneWidget);
+        await tester.drag(
+          find.byType(Scrollable).first,
+          const Offset(0, 600),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Waitlist (0)'), findsOneWidget);
+        expect(await dataService.loadSessionWaitlist(session.id), isEmpty);
+        expect(tester.takeException(), isNull);
       },
     );
   });

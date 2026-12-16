@@ -133,7 +133,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
           padding: const EdgeInsets.only(bottom: 88),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 800),
+              constraints: const BoxConstraints(maxWidth: 880),
               child: Column(
                 children: [
                   // Info message when coming from book selection

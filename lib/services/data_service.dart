@@ -463,6 +463,72 @@ class DataService {
     return _syncSessionReaderMetadata(session, readers, totalDays);
   }
 
+  /// Updates an assigned reader in-place (non-session mode).
+  Future<void> updateReader(Reader updatedReader) async {
+    final readers = await loadReaders(updatedReader.bookId);
+    final idx = readers.indexWhere((r) => r.id == updatedReader.id);
+    if (idx == -1) return;
+    final others = readers.where((r) => r.id != updatedReader.id).toList();
+    _assertUniqueAdhyayam(others, updatedReader);
+    readers[idx] = updatedReader;
+    await saveReaders(updatedReader.bookId, readers);
+  }
+
+  /// Updates an assigned reader in-place within [session] without deleting/recreating.
+  Future<ReadingSession> updateReaderInSession(
+    ReadingSession session,
+    Reader updatedReader, {
+    required int totalDays,
+  }) async {
+    AppLogger.data(
+      'Updating',
+      'reader ${updatedReader.id} in session',
+      session.id,
+    );
+    final readers = await loadSessionReaders(session.id);
+    final idx = readers.indexWhere((r) => r.id == updatedReader.id);
+    if (idx == -1) return session;
+    final others = readers.where((r) => r.id != updatedReader.id).toList();
+    _assertUniqueAdhyayam(others, updatedReader);
+    readers[idx] = updatedReader.copyWith(sessionId: session.id);
+    await saveSessionReaders(session.id, readers);
+    return _syncSessionReaderMetadata(session, readers, totalDays);
+  }
+
+  /// Atomically replaces an existing assigned reader on an Adhyayam with a
+  /// waitlisted reader and removes that waitlisted reader from the queue.
+  Future<ReadingSession> swapReaderWithWaitlistEntry({
+    required ReadingSession session,
+    required String existingReaderId,
+    required String waitlistEntryId,
+    required Reader replacementReader,
+    required int totalDays,
+  }) async {
+    AppLogger.data(
+      'Swapping',
+      'reader $existingReaderId with waitlist $waitlistEntryId',
+      session.id,
+    );
+    final readers = await loadSessionReaders(session.id);
+    final idx = readers.indexWhere((r) => r.id == existingReaderId);
+    if (idx == -1) {
+      return promoteWaitlistEntry(
+        session: session,
+        waitlistEntryId: waitlistEntryId,
+        reader: replacementReader,
+        totalDays: totalDays,
+      );
+    }
+    final others = readers.where((r) => r.id != existingReaderId).toList();
+    _assertUniqueAdhyayam(others, replacementReader);
+    readers[idx] = replacementReader.copyWith(sessionId: session.id);
+    await saveSessionReaders(session.id, readers);
+    final updatedSession =
+        await _syncSessionReaderMetadata(session, readers, totalDays);
+    await removeSessionWaitlistEntry(session.id, waitlistEntryId);
+    return updatedSession;
+  }
+
   /// Renames all sponsor-assigned readers on [dayNumber] within [session].
   Future<int> renameDaySponsorReaders(
     ReadingSession session, {

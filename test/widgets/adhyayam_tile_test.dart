@@ -41,6 +41,7 @@ void main() {
     Size size = const Size(360, 640),
     double textScale = 1.0,
     VoidCallback? onTap,
+    VoidCallback? onEdit,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -65,6 +66,7 @@ void main() {
               isReadOnly: isReadOnly,
               categoryColor: (_) => Colors.green,
               onTap: onTap,
+              onEdit: onEdit,
               onDelete: reader == null ? null : () {},
             ),
           ),
@@ -155,9 +157,48 @@ void main() {
         reader: longReader,
         size: const Size(320, 640),
         textScale: 1.5,
+        onEdit: () {},
       );
+      expect(find.byTooltip('Edit reader'), findsOneWidget);
       expect(find.byTooltip('Delete reader'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('assigned tile shows Edit reader button, triggers callback, hides in read-only, and aligns side-by-side on tablets', (tester) async {
+      var edited = false;
+      await pumpTile(
+        tester,
+        reader: assigned(),
+        size: const Size(800, 1280),
+        onEdit: () => edited = true,
+      );
+
+      final editFinder = find.byTooltip('Edit reader');
+      final deleteFinder = find.byTooltip('Delete reader');
+      expect(editFinder, findsOneWidget);
+      expect(deleteFinder, findsOneWidget);
+
+      // Side-by-side on >=500dp width (same vertical center)
+      expect(
+        tester.getCenter(editFinder).dy,
+        closeTo(tester.getCenter(deleteFinder).dy, 1.0),
+      );
+      expect(
+        tester.getCenter(editFinder).dx,
+        lessThan(tester.getCenter(deleteFinder).dx),
+      );
+
+      await tester.tap(editFinder);
+      expect(edited, isTrue);
+
+      // Hidden when read-only
+      await pumpTile(
+        tester,
+        reader: assigned(),
+        isReadOnly: true,
+        onEdit: () {},
+      );
+      expect(find.byTooltip('Edit reader'), findsNothing);
     });
   });
 }

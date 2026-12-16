@@ -16,6 +16,8 @@ void main() {
     int currentDay = 1,
     int totalDays = 7,
     Future<String?> Function(String, ReaderCategory, AdhyayamEntry)? onSubmit,
+    Future<String?> Function(String, String?)? onSubmitWaitlist,
+    bool initialWaitlistMode = false,
     ValueChanged<String?>? onSelectedAdhyayamChanged,
     VoidCallback? onGoToNextDay,
   }) async {
@@ -35,6 +37,8 @@ void main() {
               currentDay: currentDay,
               totalDays: totalDays,
               onSubmit: onSubmit ?? (_, _, _) async => null,
+              onSubmitWaitlist: onSubmitWaitlist,
+              initialWaitlistMode: initialWaitlistMode,
               onSelectedAdhyayamChanged: onSelectedAdhyayamChanged,
               onGoToNextDay: onGoToNextDay,
             ),
@@ -221,6 +225,71 @@ void main() {
         onGoToNextDay: () {},
       );
       expect(find.textContaining('Go to Day'), findsNothing);
+    });
+
+    testWidgets('Waitlist category chip hides Adhyayam dropdown, submits to waitlist, and works when 0 open Adhyayams remain', (tester) async {
+      final submitted = <({String name, String? pref})>[];
+      await pumpForm(
+        tester,
+        unassigned: day1Entries.take(5).toList(),
+        onSubmitWaitlist: (name, pref) async {
+          submitted.add((name: name, pref: pref));
+          return null;
+        },
+      );
+
+      // Select Waitlist chip -> hides dropdown, shows info box and "Add to Waitlist"
+      await tester.tap(find.byKey(const Key('category_chip_WAITLIST')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('adhyayam_dropdown')), findsNothing);
+      expect(find.byKey(const Key('assign_waitlist_info_box')), findsOneWidget);
+      expect(find.text('Add to Waitlist'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const Key('assign_reader_name_field')),
+        'Extra Devotee',
+      );
+      final prefB = find.byKey(const Key('assign_waitlist_pref_B'));
+      await tester.ensureVisible(prefB);
+      await tester.pumpAndSettle();
+      await tester.tap(prefB);
+      await tester.pumpAndSettle();
+      final submitBtn = find.byKey(const Key('assign_reader_button'));
+      await tester.ensureVisible(submitBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(submitBtn);
+      await tester.pumpAndSettle();
+
+      expect(submitted.length, 1);
+      expect(submitted.first.name, 'Extra Devotee');
+      expect(submitted.first.pref, 'B');
+
+      // When 0 Adhyayams remain and onSubmitWaitlist is provided, shows both completion banner AND waitlist form
+      await pumpForm(
+        tester,
+        unassigned: const [],
+        onSubmitWaitlist: (name, pref) async {
+          submitted.add((name: name, pref: pref));
+          return null;
+        },
+      );
+      expect(
+        find.text('All Adhyayams for Day 1 have been assigned!'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('category_chip_WAITLIST')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('assign_reader_name_field')),
+        'Overflow Reader',
+      );
+      await tester.ensureVisible(submitBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(submitBtn);
+      await tester.pumpAndSettle();
+      expect(submitted.length, 2);
+      expect(submitted.last.name, 'Overflow Reader');
+      expect(submitted.last.pref, isNull);
     });
   });
 }

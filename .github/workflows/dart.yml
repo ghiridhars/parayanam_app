@@ -12,6 +12,13 @@ on:
       - 'v*'  # Trigger on version tags like v1.0.0
   pull_request:
     branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      enable_activation_gate:
+        description: 'Require Organizer Secret on fresh APK install'
+        required: false
+        default: true
+        type: boolean
 
 jobs:
   build:
@@ -47,16 +54,22 @@ jobs:
         run: flutter test
 
       # Build split-per-ABI APKs (smaller per-device downloads)
-      # If GitHub Repository Secret APP_ACTIVATION_CODE is set, inject ONLY its SHA-256 hash.
+      # Controlled via enable_activation_gate flag and optional GitHub Secret APP_ACTIVATION_CODE.
       - name: Build Split APKs
         env:
           APP_ACTIVATION_CODE: ${{ secrets.APP_ACTIVATION_CODE }}
+          ENABLE_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.enable_activation_gate || 'true' }}
         run: |
-          if [ -n "$APP_ACTIVATION_CODE" ]; then
+          if [ "$ENABLE_GATE" = "true" ] && [ -n "$APP_ACTIVATION_CODE" ]; then
             HASH=$(printf '%s' "$APP_ACTIVATION_CODE" | sha256sum | awk '{print $1}')
-            flutter build apk --release --split-per-abi --dart-define=APP_ACTIVATION_HASH="$HASH"
+            echo "Building protected APK with Organizer Secret gate enabled."
+            flutter build apk --release --split-per-abi \
+              --dart-define=ENABLE_ACTIVATION_GATE=true \
+              --dart-define=APP_ACTIVATION_HASH="$HASH"
           else
-            flutter build apk --release --split-per-abi
+            echo "::warning::Building APK without Organizer Secret activation gate (ENABLE_GATE=$ENABLE_GATE)."
+            flutter build apk --release --split-per-abi \
+              --dart-define=ENABLE_ACTIVATION_GATE=false
           fi
 
       # Upload per-ABI APK artifacts (available for 90 days)

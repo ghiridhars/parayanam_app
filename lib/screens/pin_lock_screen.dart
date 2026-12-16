@@ -6,7 +6,7 @@ import '../services/data_service.dart';
 import '../services/pin_auth_service.dart';
 import 'book_selection_screen.dart';
 
-enum _PinFlowStep { loading, activate, setupPin, confirmPin, unlock }
+enum _PinFlowStep { loading, blocked, activate, setupPin, confirmPin, unlock }
 
 /// Number-lock entry screen handling:
 /// 1. Optional one-time **Organizer Secret** activation (blocks accidentally
@@ -45,6 +45,7 @@ class _PinLockScreenState extends State<PinLockScreen> {
   }
 
   Future<void> _initStateFlow() async {
+    final blocked = await _pinAuth.isActivationBlocked();
     final activated = await _pinAuth.isActivated();
     final hasPin = await _pinAuth.hasPin();
     final existingProfile = await _dataService.getCurrentUserProfile();
@@ -55,7 +56,9 @@ class _PinLockScreenState extends State<PinLockScreen> {
     }
 
     setState(() {
-      if (!activated) {
+      if (blocked) {
+        _step = _PinFlowStep.blocked;
+      } else if (!activated) {
         _step = _PinFlowStep.activate;
       } else if (!hasPin) {
         _step = _PinFlowStep.setupPin;
@@ -91,6 +94,10 @@ class _PinLockScreenState extends State<PinLockScreen> {
       setState(() {
         _isBusy = false;
         _errorText = res.error;
+        if (res.blocked) {
+          _activationController.clear();
+          _step = _PinFlowStep.blocked;
+        }
       });
     }
   }
@@ -231,10 +238,13 @@ class _PinLockScreenState extends State<PinLockScreen> {
   }
 
   Widget _buildNumpad() {
+    final isTablet = MediaQuery.sizeOf(context).width >= 600;
+    final keyHeight = isTablet ? 64.0 : 58.0;
+
     Widget digitBtn(String d) {
       return Expanded(
         child: SizedBox(
-          height: 58,
+          height: keyHeight,
           child: OutlinedButton(
             key: Key('pin_key_$d'),
             onPressed: _isBusy ? null : () => _onDigitPressed(d),
@@ -259,7 +269,7 @@ class _PinLockScreenState extends State<PinLockScreen> {
 
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 256),
+        constraints: BoxConstraints(maxWidth: isTablet ? 290 : 256),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -283,7 +293,7 @@ class _PinLockScreenState extends State<PinLockScreen> {
               children: [
                 Expanded(
                   child: SizedBox(
-                    height: 58,
+                    height: keyHeight,
                     child: TextButton(
                       key: const Key('pin_clear'),
                       onPressed: _isBusy ? null : _onClear,
@@ -300,7 +310,7 @@ class _PinLockScreenState extends State<PinLockScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: SizedBox(
-                    height: 58,
+                    height: keyHeight,
                     child: IconButton(
                       key: const Key('pin_backspace'),
                       onPressed: _isBusy ? null : _onBackspace,
@@ -328,6 +338,10 @@ class _PinLockScreenState extends State<PinLockScreen> {
     final String heading;
     final String subtitle;
     switch (_step) {
+      case _PinFlowStep.blocked:
+        heading = 'Unable to launch app';
+        subtitle =
+            'This installation could not be verified. Please contact the organizer.';
       case _PinFlowStep.activate:
         heading = 'Activate Coordinator Access';
         subtitle =
@@ -376,11 +390,15 @@ class _PinLockScreenState extends State<PinLockScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Icon(
-                          _step == _PinFlowStep.activate
-                              ? Icons.verified_user_outlined
-                              : Icons.lock_outline,
+                          _step == _PinFlowStep.blocked
+                              ? Icons.gpp_bad_outlined
+                              : (_step == _PinFlowStep.activate
+                                  ? Icons.verified_user_outlined
+                                  : Icons.lock_outline),
                           size: 52,
-                          color: Theme.of(context).colorScheme.primary,
+                          color: _step == _PinFlowStep.blocked
+                              ? Colors.red.shade700
+                              : Theme.of(context).colorScheme.primary,
                         ),
                         const SizedBox(height: 12),
                         Text(
@@ -401,7 +419,25 @@ class _PinLockScreenState extends State<PinLockScreen> {
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 20),
-                        if (_step == _PinFlowStep.activate) ...[
+                        if (_step == _PinFlowStep.blocked) ...[
+                          Container(
+                            key: const Key('activation_blocked_banner'),
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: Colors.red.shade50,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.red.shade300),
+                            ),
+                            child: Text(
+                              'Access denied after multiple invalid activation attempts.',
+                              style: TextStyle(
+                                color: Colors.red.shade900,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ] else if (_step == _PinFlowStep.activate) ...[
                           TextField(
                             key: const Key('activation_code_field'),
                             controller: _activationController,

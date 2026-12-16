@@ -14,6 +14,7 @@ class AdhyayamTile extends StatelessWidget {
   final bool isSuggested;
   final bool isReadOnly;
   final VoidCallback? onTap;
+  final VoidCallback? onEdit;
   final VoidCallback? onDelete;
   final Color Function(String categoryId)? categoryColor;
   final bool selectable;
@@ -29,6 +30,7 @@ class AdhyayamTile extends StatelessWidget {
     this.isSuggested = false,
     this.isReadOnly = false,
     this.onTap,
+    this.onEdit,
     this.onDelete,
     this.selectable = false,
     this.selected = false,
@@ -327,18 +329,11 @@ class AdhyayamTile extends StatelessWidget {
                         ),
                       ),
                     ],
-                    if (isAssigned && !isReadOnly && onDelete != null) ...[
+                    if (isAssigned &&
+                        !isReadOnly &&
+                        (onEdit != null || onDelete != null)) ...[
                       const SizedBox(height: 2),
-                      IconButton(
-                        icon: const Icon(Icons.delete, color: Colors.red),
-                        iconSize: 26,
-                        constraints: const BoxConstraints(
-                          minWidth: 48,
-                          minHeight: 48,
-                        ),
-                        onPressed: onDelete,
-                        tooltip: 'Delete reader',
-                      ),
+                      _buildActionButtons(context),
                     ],
                   ],
                 ),
@@ -347,6 +342,50 @@ class AdhyayamTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildActionButtons(BuildContext context) {
+    final editButton = onEdit == null
+        ? null
+        : IconButton(
+            icon: Icon(Icons.edit_outlined, color: Colors.blue.shade700),
+            iconSize: 24,
+            constraints: const BoxConstraints(
+              minWidth: 48,
+              minHeight: 48,
+            ),
+            onPressed: onEdit,
+            tooltip: 'Edit reader',
+          );
+    final deleteButton = onDelete == null
+        ? null
+        : IconButton(
+            icon: const Icon(Icons.delete, color: Colors.red),
+            iconSize: 26,
+            constraints: const BoxConstraints(
+              minWidth: 48,
+              minHeight: 48,
+            ),
+            onPressed: onDelete,
+            tooltip: 'Delete reader',
+          );
+
+    final buttons = <Widget>[
+      ?editButton,
+      ?deleteButton,
+    ];
+
+    final isWideCard = MediaQuery.sizeOf(context).width >= 500;
+    if (isWideCard && buttons.length > 1) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: buttons,
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: buttons,
     );
   }
 

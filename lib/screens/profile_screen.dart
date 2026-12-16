@@ -498,110 +498,169 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
 
             // Security & Number Lock Card
-            if (AppConfig.requirePinLock)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Card(
-                  elevation: 2,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Row(
-                          children: [
-                            Icon(Icons.lock_outline, size: 22),
-                            SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Security & Number Lock',
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 840),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (AppConfig.requirePinLock)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                        child: Card(
+                          elevation: 2,
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Row(
+                                  children: [
+                                    Icon(Icons.lock_outline, size: 22),
+                                    SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Security & Number Lock',
+                                        style: TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Protect coordinator access with a 4-digit PIN.',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: Colors.grey.shade700,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Container(
+                                  key: const Key('activation_status_badge'),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: _pinAuthService.requiresActivation
+                                        ? Colors.green.shade50
+                                        : Colors.amber.shade50,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: _pinAuthService.requiresActivation
+                                          ? Colors.green.shade400
+                                          : Colors.amber.shade400,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        _pinAuthService.requiresActivation
+                                            ? Icons.verified_user
+                                            : Icons.info_outline,
+                                        size: 16,
+                                        color: _pinAuthService.requiresActivation
+                                            ? Colors.green.shade800
+                                            : Colors.amber.shade900,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          _pinAuthService.requiresActivation
+                                              ? 'Organizer Secret: Active (APK Protected)'
+                                              : 'Organizer Secret: Disabled in this build',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: _pinAuthService
+                                                    .requiresActivation
+                                                ? Colors.green.shade900
+                                                : Colors.amber.shade900,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 12,
+                                  runSpacing: 8,
+                                  children: [
+                                    ElevatedButton.icon(
+                                      key: const Key('change_pin_button'),
+                                      onPressed: _showChangePinDialog,
+                                      icon: const Icon(Icons.pin_outlined),
+                                      label: const Text('Change 4-Digit PIN'),
+                                    ),
+                                    OutlinedButton.icon(
+                                      key: const Key('lock_app_button'),
+                                      onPressed: _lockAppNow,
+                                      icon: const Icon(Icons.lock),
+                                      label: const Text('Lock App Now'),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Protect coordinator access with a 4-digit PIN.',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Colors.grey.shade700,
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 8,
-                          children: [
-                            ElevatedButton.icon(
-                              key: const Key('change_pin_button'),
-                              onPressed: _showChangePinDialog,
-                              icon: const Icon(Icons.pin_outlined),
-                              label: const Text('Change 4-Digit PIN'),
-                            ),
-                            OutlinedButton.icon(
-                              key: const Key('lock_app_button'),
-                              onPressed: _lockAppNow,
-                              icon: const Icon(Icons.lock),
-                              label: const Text('Lock App Now'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+                      ),
 
-            // Category Settings for Each Book
-            Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Book Settings',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
+                    // Category Settings for Each Book
+                    Padding(
+                      padding: const EdgeInsets.all(16.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Book Settings',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Configure reader categories and day limits for each book',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Colors.grey,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          ...Book.availableBooks.map((book) {
+                            return _buildBookSettings(book);
+                          }),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Configure reader categories and day limits for each book',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.grey,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  ...Book.availableBooks.map((book) {
-                    return _buildBookSettings(book);
-                  }),
-                ],
+
+                    // Logout Button (hidden in demo mode where auth is disabled)
+                    if (!AppConfig.isDemoMode)
+                      Padding(
+                        padding: const EdgeInsets.all(16.0),
+                        child: OutlinedButton.icon(
+                          onPressed: _logout,
+                          icon: const Icon(Icons.logout, color: Colors.red),
+                          label: const Text(
+                            'Logout',
+                            style: TextStyle(color: Colors.red),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                            side: const BorderSide(color: Colors.red),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
-
-            // Logout Button (hidden in demo mode where auth is disabled)
-            if (!AppConfig.isDemoMode)
-              Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: OutlinedButton.icon(
-                  onPressed: _logout,
-                  icon: const Icon(Icons.logout, color: Colors.red),
-                  label: const Text(
-                    'Logout',
-                    style: TextStyle(color: Colors.red),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    side: const BorderSide(color: Colors.red),
-                  ),
-                ),
-              ),
           ],
         ),
       ),

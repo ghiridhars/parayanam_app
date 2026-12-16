@@ -460,9 +460,12 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
           ? const Center(child: CircularProgressIndicator())
           : SingleChildScrollView(
               padding: const EdgeInsets.all(16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 840),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                   // Session Name
                   TextField(
                     controller: _nameController,
@@ -1056,7 +1059,9 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
                       style: const TextStyle(fontSize: 16),
                     ),
                   ),
-                ],
+                    ],
+                  ),
+                ),
               ),
             ),
     );

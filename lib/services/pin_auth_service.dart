@@ -10,29 +10,45 @@ import '../core/utils/app_logger.dart';
 typedef PinVerifyResult = ({
   bool success,
   String? error,
-  Duration? lockout,
+  bool blocked,
 });
 
 /// Offline security service managing:
-/// 1. Optional one-time **Organizer Activation Secret** verification (against a
-///    compile-time SHA-256 hash injected via `--dart-define=APP_ACTIVATION_HASH=...`).
+/// 1. Optional, flag-controlled one-time **Organizer Secret** activation
+///    (verified against a compile-time SHA-256 hash or local `--dart-define`).
+///    After [maxActivationAttempts] failed attempts on an unauthorized device,
+///    the installation is permanently blocked ("Unable to launch app").
 /// 2. Local **4-digit PIN Number Lock** hashed with `bcrypt`.
-/// 3. Brute-force exponential cooldown after 5 consecutive failed attempts.
 class PinAuthService {
   static final RegExp _pinPattern = RegExp(r'^\d{4}$');
-  static const int maxAttemptsBeforeLockout = 5;
+  static const int maxActivationAttempts = 3;
 
+  final bool _activationGateEnabled;
   final String _requiredActivationHash;
-  final DateTime Function() _clock;
 
   PinAuthService({
+    bool? activationGateEnabled,
     String? requiredActivationHash,
-    DateTime Function()? clock,
-  })  : _requiredActivationHash =
-            (requiredActivationHash ?? AppConfig.activationCodeHash)
-                .trim()
-                .toLowerCase(),
-        _clock = clock ?? DateTime.now;
+    String? requiredActivationPlain,
+  })  : _activationGateEnabled =
+            activationGateEnabled ?? AppConfig.enableActivationGate,
+        _requiredActivationHash = _resolveHash(
+          explicitHash: requiredActivationHash,
+          explicitPlain: requiredActivationPlain,
+        );
+
+  static String _resolveHash({
+    String? explicitHash,
+    String? explicitPlain,
+  }) {
+    final hashCandidate =
+        (explicitHash ?? AppConfig.activationCodeHash).trim().toLowerCase();
+    if (hashCandidate.isNotEmpty) return hashCandidate;
+    final plainCandidate =
+        (explicitPlain ?? AppConfig.activationCodePlain).trim();
+    if (plainCandidate.isNotEmpty) return sha256Hex(plainCandidate);
+    return '';
+  }
 
   /// Computes lowercase SHA-256 hex digest of [input].
   static String sha256Hex(String input) {
@@ -49,11 +65,18 @@ class PinAuthService {
     return diff == 0;
   }
 
-  /// Whether this build requires a one-time Organizer Activation Secret.
-  bool get requiresActivation => _requiredActivationHash.isNotEmpty;
+  /// Whether this build enforces the one-time Organizer Secret activation gate.
+  bool get requiresActivation =>
+      _activationGateEnabled && _requiredActivationHash.isNotEmpty;
 
-  /// Returns `true` if the device has already been activated (or no activation
-  /// secret was compiled into this build).
+  /// Returns `true` if this device failed activation and is blocked from launching.
+  Future<bool> isActivationBlocked() async {
+    if (!requiresActivation) return false;
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(StorageKeys.appActivationBlocked) ?? false;
+  }
+
+  /// Returns `true` if the device has already been activated (or activation is disabled).
   Future<bool> isActivated() async {
     if (!requiresActivation) return true;
     final prefs = await SharedPreferences.getInstance();
@@ -67,102 +90,58 @@ class PinAuthService {
     return hash != null && hash.isNotEmpty;
   }
 
-  /// Returns remaining lockout cooldown duration if currently locked out.
-  Future<Duration?> remainingLockout() async {
-    final prefs = await SharedPreferences.getInstance();
-    final untilMs = prefs.getInt(StorageKeys.appLockoutUntil);
-    if (untilMs == null) return null;
-    final until = DateTime.fromMillisecondsSinceEpoch(untilMs);
-    final now = _clock();
-    if (now.isBefore(until)) {
-      return until.difference(now);
-    }
-    return null;
-  }
-
-  Future<void> _resetFailures(SharedPreferences prefs) async {
-    await prefs.remove(StorageKeys.appFailedAttempts);
-    await prefs.remove(StorageKeys.appLockoutUntil);
-  }
-
-  Future<PinVerifyResult> _recordFailure(
-    SharedPreferences prefs,
-    String baseMessage,
-  ) async {
-    final attempts = (prefs.getInt(StorageKeys.appFailedAttempts) ?? 0) + 1;
-    await prefs.setInt(StorageKeys.appFailedAttempts, attempts);
-
-    if (attempts >= maxAttemptsBeforeLockout) {
-      final Duration cooldown;
-      if (attempts == maxAttemptsBeforeLockout) {
-        cooldown = const Duration(seconds: 30);
-      } else if (attempts == maxAttemptsBeforeLockout + 1) {
-        cooldown = const Duration(minutes: 2);
-      } else {
-        cooldown = const Duration(minutes: 5);
-      }
-      final until = _clock().add(cooldown);
-      await prefs.setInt(
-        StorageKeys.appLockoutUntil,
-        until.millisecondsSinceEpoch,
-      );
-      AppLogger.warning('Security lockout triggered', '${cooldown.inSeconds}s');
-      return (
-        success: false,
-        error:
-            'Too many failed attempts. Please wait ${_formatDuration(cooldown)}.',
-        lockout: cooldown,
-      );
-    }
-
-    final remaining = maxAttemptsBeforeLockout - attempts;
-    return (
-      success: false,
-      error: '$baseMessage ($remaining attempt${remaining == 1 ? '' : 's'} left)',
-      lockout: null,
-    );
-  }
-
-  static String _formatDuration(Duration d) {
-    final seconds = d.inSeconds.clamp(1, 3600);
-    if (seconds < 60) return '${seconds}s';
-    final mins = (seconds / 60).ceil();
-    return '${mins}m';
-  }
-
   /// Verifies the one-time Organizer Activation Secret against the compiled SHA-256 hash.
   Future<PinVerifyResult> verifyActivationCode(String code) async {
-    final trimmed = code.trim();
     if (!requiresActivation) {
-      return (success: true, error: null, lockout: null);
+      return (success: true, error: null, blocked: false);
     }
-    final lockout = await remainingLockout();
-    if (lockout != null) {
+    if (await isActivationBlocked()) {
       return (
         success: false,
-        error: 'Locked out. Try again in ${_formatDuration(lockout)}.',
-        lockout: lockout,
+        error: 'Unable to launch app. Unauthorized installation.',
+        blocked: true,
       );
     }
 
-    final prefs = await SharedPreferences.getInstance();
+    final trimmed = code.trim();
     if (trimmed.isEmpty) {
       return (
         success: false,
         error: 'Please enter the Organizer Secret',
-        lockout: null,
+        blocked: false,
       );
     }
 
+    final prefs = await SharedPreferences.getInstance();
     final digest = sha256Hex(trimmed);
     if (_constantTimeEquals(digest, _requiredActivationHash)) {
       await prefs.setBool(StorageKeys.appActivated, true);
-      await _resetFailures(prefs);
+      await prefs.remove(StorageKeys.appFailedAttempts);
+      await prefs.remove(StorageKeys.appActivationBlocked);
       AppLogger.info('Device activated with Organizer Secret');
-      return (success: true, error: null, lockout: null);
+      return (success: true, error: null, blocked: false);
     }
 
-    return _recordFailure(prefs, 'Invalid Organizer Secret');
+    final attempts = (prefs.getInt(StorageKeys.appFailedAttempts) ?? 0) + 1;
+    await prefs.setInt(StorageKeys.appFailedAttempts, attempts);
+
+    if (attempts >= maxActivationAttempts) {
+      await prefs.setBool(StorageKeys.appActivationBlocked, true);
+      AppLogger.warning('Device activation blocked after failed attempts');
+      return (
+        success: false,
+        error: 'Unable to launch app. Unauthorized installation.',
+        blocked: true,
+      );
+    }
+
+    final remaining = maxActivationAttempts - attempts;
+    return (
+      success: false,
+      error:
+          'Invalid Organizer Secret ($remaining attempt${remaining == 1 ? '' : 's'} left)',
+      blocked: false,
+    );
   }
 
   /// Validates and saves a new 4-digit PIN (bcrypt hashed).
@@ -173,26 +152,17 @@ class PinAuthService {
     final prefs = await SharedPreferences.getInstance();
     final hash = BCrypt.hashpw(pin, BCrypt.gensalt());
     await prefs.setString(StorageKeys.appPinHash, hash);
-    await _resetFailures(prefs);
     AppLogger.info('4-digit PIN configured');
     return null;
   }
 
   /// Verifies a 4-digit PIN against the locally stored bcrypt hash.
   Future<PinVerifyResult> verifyPin(String pin) async {
-    final lockout = await remainingLockout();
-    if (lockout != null) {
-      return (
-        success: false,
-        error: 'Locked out. Try again in ${_formatDuration(lockout)}.',
-        lockout: lockout,
-      );
-    }
     if (!_pinPattern.hasMatch(pin)) {
       return (
         success: false,
         error: 'Enter all 4 digits',
-        lockout: null,
+        blocked: false,
       );
     }
 
@@ -202,16 +172,19 @@ class PinAuthService {
       return (
         success: false,
         error: 'No PIN configured',
-        lockout: null,
+        blocked: false,
       );
     }
 
     if (BCrypt.checkpw(pin, storedHash)) {
-      await _resetFailures(prefs);
-      return (success: true, error: null, lockout: null);
+      return (success: true, error: null, blocked: false);
     }
 
-    return _recordFailure(prefs, 'Incorrect PIN');
+    return (
+      success: false,
+      error: 'Incorrect PIN. Please try again.',
+      blocked: false,
+    );
   }
 
   /// Verifies [currentPin] before replacing it with [newPin].

@@ -8,9 +8,9 @@ class StorageKeys {
 
   // === App Security (PIN & Activation) ===
   static const String appActivated = 'app_activated';
+  static const String appActivationBlocked = 'app_activation_blocked';
   static const String appPinHash = 'app_pin_hash';
   static const String appFailedAttempts = 'app_failed_attempts';
-  static const String appLockoutUntil = 'app_lockout_until';
 
   // === User Authentication ===
   static const String currentUserEmail = 'current_user_email';

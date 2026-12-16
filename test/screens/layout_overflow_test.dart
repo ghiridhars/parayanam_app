@@ -122,6 +122,18 @@ void main() {
       textScale: 1.0,
     ),
     (
+      name: 'Android Tablet Portrait 800x1280',
+      size: const Size(800, 1280),
+      platform: TargetPlatform.android,
+      textScale: 1.0,
+    ),
+    (
+      name: 'Android Tablet Landscape 1280x800',
+      size: const Size(1280, 800),
+      platform: TargetPlatform.android,
+      textScale: 1.0,
+    ),
+    (
       name: 'Mobile 360x640',
       size: const Size(360, 640),
       platform: TargetPlatform.android,
@@ -211,10 +223,13 @@ void main() {
           textScale: profile.textScale,
         );
 
-        // Add-reader flow (sheet on mobile, inline form on desktop) must not overflow
-        final fab = find.byKey(const Key('add_reader_fab'));
-        if (fab.evaluate().isNotEmpty) {
-          await tester.tap(fab);
+        // Add-reader flow (top bordered button + sheet on mobile/portrait tablet, inline form on >=1080dp)
+        expect(find.byType(FloatingActionButton), findsNothing);
+        final topAddButton = find.byKey(const Key('top_add_reader_button'));
+        final usedSheet = topAddButton.evaluate().isNotEmpty;
+        if (usedSheet) {
+          expect(profile.size.width, lessThan(1080));
+          await tester.tap(topAddButton);
           await tester.pumpAndSettle();
           expect(
             tester.takeException(),
@@ -222,6 +237,7 @@ void main() {
             reason: 'Layout exception on Add Reader sheet (${profile.name})',
           );
         } else {
+          expect(profile.size.width, greaterThanOrEqualTo(1080));
           expect(find.byType(AssignReaderForm), findsOneWidget);
         }
 
@@ -236,7 +252,7 @@ void main() {
           reason: 'Layout exception after choosing category (${profile.name})',
         );
 
-        if (fab.evaluate().isNotEmpty) {
+        if (usedSheet) {
           await tester.tap(find.byTooltip('Close'));
           await tester.pumpAndSettle();
         }
@@ -356,7 +372,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
-        await tester.tap(find.byKey(const Key('add_reader_fab')));
+        final topBtn = find.byKey(const Key('top_add_reader_button'));
+        await tester.ensureVisible(topBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(topBtn);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       },

@@ -590,7 +590,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
             : null,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 800),
+            constraints: const BoxConstraints(maxWidth: 880),
             child: Column(
               children: [
                 // Session Info Header
