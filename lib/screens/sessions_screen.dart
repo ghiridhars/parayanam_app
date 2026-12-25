@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:table_calendar/table_calendar.dart';
 import 'package:intl/intl.dart';
+import '../core/theme/category_colors.dart';
 import '../models/reading_session.dart';
 import '../models/book.dart';
 import '../models/user_profile.dart';
@@ -49,25 +50,9 @@ class _SessionsScreenState extends State<SessionsScreen> {
     });
   }
 
-  Book _resolveBook(String bookId) {
-    return Book.availableBooks.firstWhere(
-      (b) => b.id == bookId,
-      orElse: () => Book(
-        id: bookId,
-        name: bookId,
-        displayName: bookId,
-        totalDays: 7,
-        isActive: false,
-      ),
-    );
-  }
+  Book _resolveBook(String bookId) => Book.resolveById(bookId);
 
-  Color _parseColor(String colorCode) {
-    final normalized = colorCode.trim().replaceFirst('#', '');
-    final hex = normalized.length == 6 ? 'FF$normalized' : normalized;
-    final parsed = int.tryParse(hex, radix: 16);
-    return parsed != null ? Color(parsed) : Colors.deepPurple;
-  }
+  Color _parseColor(String colorCode) => CategoryColors.parseHex(colorCode);
 
   List<ReadingSession> _getSessionsForDay(DateTime day) {
     final sessions = _allSessions.where((session) {

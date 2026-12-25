@@ -4,6 +4,9 @@ import '../core/theme/category_colors.dart';
 import '../core/utils/validators.dart';
 import '../models/bhagavatam_schedule.dart';
 import '../models/reader_category.dart';
+import '../models/saved_reader.dart';
+import 'category_chip_selector.dart';
+import 'reader_name_autocomplete_field.dart';
 
 /// Self-contained "Add Reader" form for canonical Saptaham days.
 ///
@@ -36,6 +39,9 @@ class AssignReaderForm extends StatefulWidget {
   /// category chip when the form opens.
   final bool initialWaitlistMode;
 
+  /// Session-scoped saved readers for type-ahead autocomplete.
+  final List<SavedReader> savedReaders;
+
   /// Notifies the parent about the currently suggested/selected Adhyayam id
   /// so it can highlight the matching row.
   final ValueChanged<String?>? onSelectedAdhyayamChanged;
@@ -50,6 +56,7 @@ class AssignReaderForm extends StatefulWidget {
     required this.onSubmit,
     this.onSubmitWaitlist,
     this.initialWaitlistMode = false,
+    this.savedReaders = const [],
     this.categoryColor,
     this.onSelectedAdhyayamChanged,
     this.onGoToNextDay,
@@ -274,7 +281,7 @@ class _AssignReaderFormState extends State<AssignReaderForm> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'All Adhyayams for Day ${widget.currentDay} have been assigned!',
+                  'All Adhyayams for ${BhagavatamSchedule.dayLabel(widget.currentDay)} have been assigned!',
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
@@ -326,19 +333,28 @@ class _AssignReaderFormState extends State<AssignReaderForm> {
           _buildAllAssignedBanner(),
           const SizedBox(height: 16),
         ],
-        TextField(
-          key: const Key('assign_reader_name_field'),
+        ReaderNameAutocompleteField(
+          fieldKey: const Key('assign_reader_name_field'),
           controller: _nameController,
-          style: const TextStyle(fontSize: 18),
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(
-            labelText: 'Reader Name',
-            labelStyle: TextStyle(fontSize: 16),
-            border: OutlineInputBorder(),
-            prefixIcon: Icon(Icons.person),
-          ),
+          savedReaders: widget.savedReaders,
+          categoryColor: colorFor,
           onChanged: (_) {
             if (_errorText != null) {
+              setState(() => _errorText = null);
+            }
+          },
+          onSavedReaderSelected: (saved) {
+            final matchedCat = widget.categories
+                .where((c) => c.id == saved.categoryId)
+                .firstOrNull;
+            if (_isWaitlistSelected) {
+              setState(() {
+                _waitlistPreferredCategoryId = matchedCat?.id;
+                _errorText = null;
+              });
+            } else if (matchedCat != null && !allAssigned) {
+              _selectCategory(matchedCat);
+            } else if (_errorText != null) {
               setState(() => _errorText = null);
             }
           },
@@ -349,34 +365,17 @@ class _AssignReaderFormState extends State<AssignReaderForm> {
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            if (!allAssigned)
-              ...widget.categories.map((cat) {
-                final selected = _selectedCategoryId == cat.id;
-                final color = colorFor(cat.id);
-                return ChoiceChip(
-                  key: Key('category_chip_${cat.id}'),
-                  selected: selected,
-                  selectedColor: color,
-                  backgroundColor: color.withValues(alpha: 0.12),
-                  materialTapTargetSize: MaterialTapTargetSize.padded,
-                  labelPadding:
-                      const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                  label: Text(
-                    '${cat.id} (${cat.rangeLabel}) • ${_remainingFor(cat)} left',
-                    softWrap: true,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: selected ? Colors.white : Colors.black87,
-                    ),
-                  ),
-                  onSelected: (_) => _selectCategory(cat),
-                );
-              }),
+        CategoryChipSelector(
+          categories: allAssigned ? const [] : widget.categories,
+          selectedCategoryId: _selectedCategoryId,
+          keyPrefix: 'category_chip_',
+          categoryColor: colorFor,
+          materialTapTargetSize: MaterialTapTargetSize.padded,
+          labelPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          labelBuilder: (cat) =>
+              '${cat.id} (${cat.rangeLabel}) • ${_remainingFor(cat)} left',
+          onSelected: _selectCategory,
+          trailingChildren: [
             if (_hasWaitlistSupport)
               ChoiceChip(
                 key: const Key('category_chip_WAITLIST'),
@@ -524,7 +523,7 @@ class _AssignReaderFormState extends State<AssignReaderForm> {
                             ),
                           ),
                           Text(
-                            '${e.slokaCount} slokas${natural != null ? ' (${natural.id})' : ''}',
+                            '${e.slokaCount} slokas${natural != null ? ' (${natural.id})' : ''}${e.hasTargetTime ? ' • Target ${e.targetTimeLabel}' : ''}',
                             style: const TextStyle(fontSize: 16),
                           ),
                         ],

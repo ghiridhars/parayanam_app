@@ -5,6 +5,7 @@ import '../core/theme/category_colors.dart';
 import '../models/bhagavatam_schedule.dart';
 import '../models/reader.dart';
 import '../models/reader_category.dart';
+import 'timeline_ruler_rail.dart';
 
 /// Large, legible row for a single Adhyayam in the day schedule.
 class AdhyayamTile extends StatelessWidget {
@@ -20,6 +21,10 @@ class AdhyayamTile extends StatelessWidget {
   final bool selectable;
   final bool selected;
   final ValueChanged<bool>? onSelectionChanged;
+  final TimelineRulerSlot? timelineRuler;
+  final bool rulerConnectTop;
+  final bool rulerConnectBottom;
+  final bool rulerShowBandFallback;
 
   const AdhyayamTile({
     super.key,
@@ -35,6 +40,10 @@ class AdhyayamTile extends StatelessWidget {
     this.selectable = false,
     this.selected = false,
     this.onSelectionChanged,
+    this.timelineRuler,
+    this.rulerConnectTop = false,
+    this.rulerConnectBottom = false,
+    this.rulerShowBandFallback = false,
   });
 
   static final DateFormat _timeFormat = DateFormat('hh:mm a, MMM dd');
@@ -75,8 +84,10 @@ class AdhyayamTile extends StatelessWidget {
                     ? Colors.amber.shade400
                     : Colors.grey.shade300);
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
+    final card = Card(
+      margin: timelineRuler == null
+          ? const EdgeInsets.only(bottom: 10)
+          : EdgeInsets.zero,
       elevation: (isSuggested || selected) ? 4 : 1,
       color: cardBg,
       shape: RoundedRectangleBorder(
@@ -119,8 +130,9 @@ class AdhyayamTile extends StatelessWidget {
                       children: [
                         Container(
                           constraints: const BoxConstraints(
-                            minWidth: 46,
-                            minHeight: 46,
+                            minWidth: 44,
+                            maxWidth: 52,
+                            minHeight: 44,
                           ),
                           padding: const EdgeInsets.symmetric(horizontal: 6),
                           decoration: BoxDecoration(
@@ -156,44 +168,94 @@ class AdhyayamTile extends StatelessWidget {
                                   color: Colors.black87,
                                 ),
                               ),
-                              if (entry.isImportant) ...[
+                              if (entry.isCarriedForward ||
+                                  entry.isImportant) ...[
                                 const SizedBox(height: 4),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.amber.shade100,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color: Colors.amber.shade400,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Icon(
-                                        Icons.star,
-                                        size: 16,
-                                        color: Colors.amber.shade900,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Flexible(
-                                        child: Text(
-                                          entry.importantTitle!,
-                                          softWrap: true,
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: Colors.amber.shade900,
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: [
+                                    if (entry.isCarriedForward)
+                                      Container(
+                                        key: ValueKey(
+                                          'carry_forward_badge_${entry.id}',
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.deepOrange.shade50,
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: Colors.deepOrange.shade300,
                                           ),
                                         ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.redo_rounded,
+                                              size: 15,
+                                              color: Colors.deepOrange.shade800,
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Flexible(
+                                              child: Text(
+                                                'From ${BhagavatamSchedule.dayLabel(entry.carriedFromDay!)}',
+                                                softWrap: true,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Colors
+                                                      .deepOrange.shade900,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                    ],
-                                  ),
+                                    if (entry.isImportant)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.amber.shade100,
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: Colors.amber.shade400,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Icon(
+                                              Icons.star,
+                                              size: 16,
+                                              color: Colors.amber.shade900,
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Flexible(
+                                              child: Text(
+                                                entry.importantTitle!,
+                                                softWrap: true,
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Colors.amber.shade900,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ],
                               const SizedBox(height: 4),
@@ -276,8 +338,12 @@ class AdhyayamTile extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
+                      constraints: const BoxConstraints(
+                        minWidth: 56,
+                        maxWidth: 72,
+                      ),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
+                        horizontal: 8,
                         vertical: 6,
                       ),
                       decoration: BoxDecoration(
@@ -290,19 +356,25 @@ class AdhyayamTile extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            '${entry.slokaCount}',
-                            style: const TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.black87,
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              '${entry.slokaCount}',
+                              style: const TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black87,
+                              ),
                             ),
                           ),
-                          const Text(
-                            'slokas',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.black87,
+                          const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'slokas',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.black87,
+                              ),
                             ),
                           ),
                         ],
@@ -342,6 +414,48 @@ class AdhyayamTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+
+    if (timelineRuler == null) {
+      return card;
+    }
+
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final railWidth = TimelineRulerRail.railWidthFor(screenWidth);
+    final railGap = TimelineRulerRail.railGapFor(screenWidth);
+
+    return Stack(
+      children: [
+        Padding(
+          padding: EdgeInsets.only(
+            right: railWidth + railGap,
+            bottom: 10,
+          ),
+          child: card,
+        ),
+        if (timelineRuler!.milestoneLabel != null)
+          Positioned(
+            right: railWidth,
+            width: railGap,
+            bottom: 21,
+            height: 2,
+            child: ColoredBox(color: Colors.teal.shade600),
+          ),
+        Positioned(
+          top: 0,
+          bottom: 0,
+          right: 0,
+          width: railWidth,
+          child: TimelineRulerRail(
+            entryId: entry.id,
+            slot: timelineRuler!,
+            connectTop: rulerConnectTop,
+            connectBottom: rulerConnectBottom,
+            showBandFallback: rulerShowBandFallback,
+            bottomCardGap: 10,
+          ),
+        ),
+      ],
     );
   }
 
@@ -396,12 +510,15 @@ class AdhyayamTile extends StatelessWidget {
         color: background,
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
-          color: foreground,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: foreground,
+          ),
         ),
       ),
     );

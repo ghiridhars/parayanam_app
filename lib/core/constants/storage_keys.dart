@@ -64,6 +64,15 @@ class StorageKeys {
   static String sessionWaitlist(String sessionId) =>
       'session_waitlist_$sessionId';
 
-  /// Book-level waitlist entries (non-session mode): 'book_waitlist_{bookId}'
-  static String bookWaitlist(String bookId) => 'book_waitlist_$bookId';
+  /// Session-scoped saved readers for autocomplete: 'session_saved_readers_{sessionId}'
+  static String sessionSavedReaders(String sessionId) =>
+      'session_saved_readers_$sessionId';
+
+  /// Book-scoped saved readers (non-session mode): 'book_saved_readers_{bookId}'
+  static String bookSavedReaders(String bookId) =>
+      'book_saved_readers_$bookId';
+
+  /// Session-scoped end-of-day carry-forward records: 'session_carry_forwards_{sessionId}'
+  static String sessionCarryForwards(String sessionId) =>
+      'session_carry_forwards_$sessionId';
 }

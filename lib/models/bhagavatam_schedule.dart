@@ -1,8 +1,11 @@
+import 'carry_forward_record.dart';
 import 'reader_category.dart';
 
-/// Immutable canonical entry for a single Adhyayam (chapter) within a Saptaham day.
+/// Immutable canonical (or session-effective carried/split) entry for a single
+/// Adhyayam slot within a Saptaham day.
 class AdhyayamEntry {
   final String id;
+  final String? baseAdhyayamId;
   final int dayNumber;
   final int orderInDay;
   final int skandhamNumber;
@@ -10,11 +13,16 @@ class AdhyayamEntry {
   final String skandhamShortName;
   final int adhyayamNumber;
   final int slokaCount;
+  final int startSloka;
+  final int endSloka;
+  final int? canonicalSlokaCount;
   final int? checkpointNumber;
   final String? importantTitle;
+  final int? carriedFromDay;
 
   const AdhyayamEntry({
     required this.id,
+    this.baseAdhyayamId,
     required this.dayNumber,
     required this.orderInDay,
     required this.skandhamNumber,
@@ -22,31 +30,214 @@ class AdhyayamEntry {
     required this.skandhamShortName,
     required this.adhyayamNumber,
     required this.slokaCount,
+    int? startSloka,
+    int? endSloka,
+    this.canonicalSlokaCount,
     this.checkpointNumber,
     this.importantTitle,
-  });
+    this.carriedFromDay,
+  })  : startSloka = startSloka ?? 1,
+        endSloka = endSloka ?? slokaCount;
 
+  String get effectiveBaseId => baseAdhyayamId ?? id;
+  int get effectiveCanonicalSlokas => canonicalSlokaCount ?? slokaCount;
+  bool get isPartialRange =>
+      startSloka > 1 || endSloka < effectiveCanonicalSlokas;
+  bool get isCarriedForward => carriedFromDay != null;
+  String get slokaRangeLabel => 'Slokas $startSloka–$endSloka';
   bool get isImportant => importantTitle != null && importantTitle!.isNotEmpty;
-  String get fullTitle => '$skandhamName • Adhyayam $adhyayamNumber';
-  String get compactTitle => '$skandhamShortName • Ch $adhyayamNumber';
+
+  /// True when this entry represents an exact hourly target milestone from
+  /// `SLOKAS.docx` (`7:00 AM` – `12:00 PM`). Suppressed on carried-forward
+  /// chapters and on the first half of a partially split chapter.
+  bool get hasTargetTime =>
+      checkpointNumber != null &&
+      !isCarriedForward &&
+      endSloka == effectiveCanonicalSlokas;
+
+  /// Formatted target completion time (`7:00 AM`..`11:00 AM`, `12:00 PM`), or `null`.
+  String? get targetTimeLabel {
+    if (!hasTargetTime) return null;
+    final hour = checkpointNumber!;
+    if (hour == 12) return '12:00 PM';
+    return '$hour:00 AM';
+  }
+
+  /// Compact target completion time for the vertical ruler (`7 AM`..`11 AM`, `12 PM`), or `null`.
+  String? get compactTargetTimeLabel {
+    if (!hasTargetTime) return null;
+    final hour = checkpointNumber!;
+    return hour == 12 ? '12 PM' : '$hour AM';
+  }
+
+  String get fullTitle =>
+      '$skandhamName • Adhyayam $adhyayamNumber${isPartialRange ? ' ($slokaRangeLabel)' : ''}';
+  String get compactTitle =>
+      '$skandhamShortName • Ch $adhyayamNumber${isPartialRange ? ' ($startSloka–$endSloka)' : ''}';
+
+  AdhyayamEntry copyWith({
+    String? id,
+    String? baseAdhyayamId,
+    int? dayNumber,
+    int? orderInDay,
+    int? skandhamNumber,
+    String? skandhamName,
+    String? skandhamShortName,
+    int? adhyayamNumber,
+    int? slokaCount,
+    int? startSloka,
+    int? endSloka,
+    int? canonicalSlokaCount,
+    int? checkpointNumber,
+    bool clearCheckpoint = false,
+    String? importantTitle,
+    int? carriedFromDay,
+  }) {
+    final nextSlokaCount = slokaCount ?? this.slokaCount;
+    return AdhyayamEntry(
+      id: id ?? this.id,
+      baseAdhyayamId: baseAdhyayamId ?? this.baseAdhyayamId,
+      dayNumber: dayNumber ?? this.dayNumber,
+      orderInDay: orderInDay ?? this.orderInDay,
+      skandhamNumber: skandhamNumber ?? this.skandhamNumber,
+      skandhamName: skandhamName ?? this.skandhamName,
+      skandhamShortName: skandhamShortName ?? this.skandhamShortName,
+      adhyayamNumber: adhyayamNumber ?? this.adhyayamNumber,
+      slokaCount: nextSlokaCount,
+      startSloka: startSloka ?? this.startSloka,
+      endSloka: endSloka ?? this.endSloka,
+      canonicalSlokaCount: canonicalSlokaCount ?? this.canonicalSlokaCount,
+      checkpointNumber:
+          clearCheckpoint ? null : (checkpointNumber ?? this.checkpointNumber),
+      importantTitle: importantTitle ?? this.importantTitle,
+      carriedFromDay: carriedFromDay ?? this.carriedFromDay,
+    );
+  }
 }
 
-/// Canonical schedule for one day of Srimad Bhagavata Saptaham.
+/// Metadata for one Adhyayam row's segment on the rightmost vertical timeline ruler.
+class TimelineRulerSlot {
+  final String? startLabel;
+  final String? milestoneLabel;
+  final String? midHourLabel;
+  final String hourBandLabel;
+  final String compactBandLabel;
+
+  const TimelineRulerSlot({
+    this.startLabel,
+    this.milestoneLabel,
+    this.midHourLabel,
+    required this.hourBandLabel,
+    required this.compactBandLabel,
+  });
+}
+
+/// Canonical or carry-forward-adjusted schedule for one day of Srimad Bhagavata Saptaham.
 class SaptahamDaySchedule {
   final int dayNumber;
   final String milestoneTitle;
   final String skandhamSummary;
   final List<AdhyayamEntry> adhyayams;
+  final List<CarryForwardRecord> carriedOutRecords;
 
   const SaptahamDaySchedule({
     required this.dayNumber,
     required this.milestoneTitle,
     required this.skandhamSummary,
     required this.adhyayams,
+    this.carriedOutRecords = const [],
   });
 
   int get totalAdhyayams => adhyayams.length;
   int get totalSlokas => adhyayams.fold(0, (sum, a) => sum + a.slokaCount);
+  int get carriedInCount => adhyayams.where((a) => a.isCarriedForward).length;
+
+  /// Builds per-entry vertical timeline ruler metadata keyed by [AdhyayamEntry.id].
+  ///
+  /// Returns an empty map for Mahatmyam Eve (`Day 0`) or any day without hourly
+  /// target milestones.
+  Map<String, TimelineRulerSlot> buildTimelineRulerSlots() {
+    if (dayNumber == BhagavatamSchedule.mahatmyamDayNumber ||
+        adhyayams.isEmpty ||
+        !adhyayams.any((a) => a.hasTargetTime)) {
+      return const <String, TimelineRulerSlot>{};
+    }
+
+    final milestones = <({int index, int hour})>[];
+    for (int i = 0; i < adhyayams.length; i++) {
+      final entry = adhyayams[i];
+      if (entry.hasTargetTime) {
+        milestones.add((index: i, hour: entry.checkpointNumber!));
+      }
+    }
+
+    final slots = <String, TimelineRulerSlot>{};
+    int segStart = 0;
+    int prevHour = 6;
+
+    for (final milestone in milestones) {
+      final segEnd = milestone.index;
+      final endHour = milestone.hour;
+      final hourBandLabel = endHour == 12
+          ? '$prevHour AM–12 PM'
+          : '$prevHour–$endHour AM';
+      final compactBandLabel = '$prevHour–$endHour';
+
+      int? midIdx;
+      if (endHour - prevHour == 1 && (segEnd - segStart + 1) >= 4) {
+        int totalSegSlokas = 0;
+        for (int i = segStart; i <= segEnd; i++) {
+          totalSegSlokas += adhyayams[i].slokaCount;
+        }
+        final halfSlokas = totalSegSlokas / 2.0;
+        final candidateStart = segStart == 0 ? 1 : segStart;
+        double bestDist = double.infinity;
+        int cumSlokas = 0;
+        for (int i = segStart; i <= segEnd; i++) {
+          final count = adhyayams[i].slokaCount;
+          if (i >= candidateStart && i < segEnd) {
+            final center = cumSlokas + count / 2.0;
+            final dist = (center - halfSlokas).abs();
+            if (dist < bestDist) {
+              bestDist = dist;
+              midIdx = i;
+            }
+          }
+          cumSlokas += count;
+        }
+      }
+
+      for (int i = segStart; i <= segEnd; i++) {
+        final entry = adhyayams[i];
+        slots[entry.id] = TimelineRulerSlot(
+          startLabel: i == 0 ? '6 AM' : null,
+          milestoneLabel: i == segEnd ? entry.compactTargetTimeLabel : null,
+          midHourLabel: i == midIdx ? '$prevHour:30' : null,
+          hourBandLabel: hourBandLabel,
+          compactBandLabel: compactBandLabel,
+        );
+      }
+
+      segStart = segEnd + 1;
+      prevHour = endHour;
+    }
+
+    if (segStart < adhyayams.length) {
+      final prevHourText = prevHour == 12 ? '12 PM' : '$prevHour AM';
+      for (int i = segStart; i < adhyayams.length; i++) {
+        final entry = adhyayams[i];
+        slots[entry.id] = TimelineRulerSlot(
+          startLabel: i == 0 ? '6 AM' : null,
+          milestoneLabel: null,
+          midHourLabel: null,
+          hourBandLabel: 'After $prevHourText',
+          compactBandLabel: '$prevHour+',
+        );
+      }
+    }
+
+    return Map<String, TimelineRulerSlot>.unmodifiable(slots);
+  }
 }
 
 /// Result returned by [BhagavatamSchedule.suggestAdhyayam].
@@ -571,6 +762,154 @@ class BhagavatamSchedule {
     }
     final clampedIndex = (dayNumber - 1).clamp(0, schedule.length - 1);
     return schedule[clampedIndex];
+  }
+
+  static final Map<String, AdhyayamEntry> _canonicalById = Map.unmodifiable({
+    for (final e in _mahatmyamDaySchedule.adhyayams) e.id: e,
+    for (final d in _standardSchedule)
+      for (final e in d.adhyayams) e.id: e,
+  });
+
+  /// Looks up a canonical [AdhyayamEntry] across Mahatmyam and Days 1–7.
+  static AdhyayamEntry? findCanonicalEntry(String baseAdhyayamId) =>
+      _canonicalById[baseAdhyayamId];
+
+  /// Returns the next day number in the session (`0 -> 1`, `1 -> 2`, ...,
+  /// `6 -> 7`), or `null` when [currentDay] is the final day.
+  static int? nextDayInSession(
+    int currentDay, {
+    required int totalDays,
+    required bool hasSeparateMahatmyamDay,
+  }) {
+    if (currentDay == mahatmyamDayNumber) {
+      return hasSeparateMahatmyamDay && totalDays >= 1 ? 1 : null;
+    }
+    if (currentDay >= 1 && currentDay < totalDays) {
+      return currentDay + 1;
+    }
+    return null;
+  }
+
+  /// Resolves the session-effective schedule by overlaying [carryForwards]
+  /// (whole Adhyayams and partial sloka splits) onto the canonical days.
+  static List<SaptahamDaySchedule> resolveEffectiveSchedule({
+    bool includeMahatmyam = false,
+    bool separateMahatmyamDay = false,
+    List<CarryForwardRecord> carryForwards = const [],
+  }) {
+    final baseDays = getSchedule(
+      includeMahatmyam: includeMahatmyam,
+      separateMahatmyamDay: separateMahatmyamDay,
+    );
+    if (carryForwards.isEmpty) {
+      return baseDays;
+    }
+
+    final resolved = <SaptahamDaySchedule>[];
+    for (final day in baseDays) {
+      final incomingRecords = carryForwards
+          .where((r) => r.toDay == day.dayNumber)
+          .toList(growable: false);
+      final incomingEntries = <AdhyayamEntry>[];
+      for (final rec in incomingRecords) {
+        final canonical = findCanonicalEntry(rec.baseAdhyayamId);
+        if (canonical == null) continue;
+        incomingEntries.add(
+          AdhyayamEntry(
+            id: rec.id,
+            baseAdhyayamId: rec.baseAdhyayamId,
+            dayNumber: day.dayNumber,
+            orderInDay: 0,
+            skandhamNumber: canonical.skandhamNumber,
+            skandhamName: canonical.skandhamName,
+            skandhamShortName: canonical.skandhamShortName,
+            adhyayamNumber: canonical.adhyayamNumber,
+            slokaCount: rec.slokaCount,
+            startSloka: rec.startSloka,
+            endSloka: rec.endSloka,
+            canonicalSlokaCount: rec.canonicalSlokaCount,
+            checkpointNumber: null,
+            importantTitle: canonical.importantTitle,
+            carriedFromDay: rec.fromDay,
+          ),
+        );
+      }
+
+      final active = <AdhyayamEntry>[...incomingEntries, ...day.adhyayams];
+      final outgoingRecords = carryForwards
+          .where((r) => r.fromDay == day.dayNumber)
+          .toList(growable: false);
+
+      for (final out in outgoingRecords) {
+        final idx = active.indexWhere((e) => e.id == out.sourceSlotId);
+        if (idx == -1) continue;
+        final source = active[idx];
+        if (out.startSloka <= source.startSloka) {
+          active.removeAt(idx);
+        } else {
+          final remainingEnd = out.startSloka - 1;
+          final remainingCount = remainingEnd - source.startSloka + 1;
+          if (remainingCount <= 0) {
+            active.removeAt(idx);
+          } else {
+            active[idx] = source.copyWith(
+              endSloka: remainingEnd,
+              slokaCount: remainingCount,
+              canonicalSlokaCount: source.effectiveCanonicalSlokas,
+              clearCheckpoint: true,
+            );
+          }
+        }
+      }
+
+      final renumbered = <AdhyayamEntry>[
+        for (int i = 0; i < active.length; i++)
+          active[i].copyWith(orderInDay: i + 1),
+      ];
+
+      resolved.add(
+        SaptahamDaySchedule(
+          dayNumber: day.dayNumber,
+          milestoneTitle: day.milestoneTitle,
+          skandhamSummary: day.skandhamSummary,
+          adhyayams: List<AdhyayamEntry>.unmodifiable(renumbered),
+          carriedOutRecords: List<CarryForwardRecord>.unmodifiable(
+            outgoingRecords,
+          ),
+        ),
+      );
+    }
+
+    return List<SaptahamDaySchedule>.unmodifiable(resolved);
+  }
+
+  /// Resolves the effective schedule for a single [dayNumber] with [carryForwards].
+  static SaptahamDaySchedule resolveEffectiveDaySchedule(
+    int dayNumber, {
+    bool includeMahatmyam = false,
+    bool separateMahatmyamDay = false,
+    List<CarryForwardRecord> carryForwards = const [],
+  }) {
+    if (carryForwards.isEmpty) {
+      return getDaySchedule(
+        dayNumber,
+        includeMahatmyam: includeMahatmyam,
+        separateMahatmyamDay: separateMahatmyamDay,
+      );
+    }
+    final all = resolveEffectiveSchedule(
+      includeMahatmyam: includeMahatmyam,
+      separateMahatmyamDay: separateMahatmyamDay,
+      carryForwards: carryForwards,
+    );
+    for (final day in all) {
+      if (day.dayNumber == dayNumber) return day;
+    }
+    return getDaySchedule(
+      dayNumber,
+      includeMahatmyam: includeMahatmyam,
+      separateMahatmyamDay: separateMahatmyamDay,
+    );
   }
 
   /// Returns the first [ReaderCategory] whose range matches [slokaCount], or `null`.

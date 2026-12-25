@@ -1,242 +1,108 @@
-# Reading Management App
+# Parayanam Reading Management App
 
-A Flutter application for managing reading assignments for religious texts like Bhagavatam, Sivapuranam, and Ramayanam with session-based configuration and calendar visualization.
+A cross-platform Flutter application for coordinating **Srimad Bhagavata Saptaham** group parayanam sessions (with multi-book support for future **Ramayanam** and **Sivapuranam** schedules). Optimized for **Android tablets**, **Android phones**, **Linux desktop**, and **Web**, with 100% offline local persistence.
 
+---
 
-## Features
+## Core Features
 
-### 1. Login Screen
-- User authentication with name and email
-- Profile information is saved and persists across sessions
-- Auto-login for returning users
+### 1. Security & Access Control (`PinLockScreen`)
+- **4-Digit PIN Number Lock**: Local `bcrypt`-hashed 4-digit PIN (offloaded to a background isolate via `compute()`) with first-time coordinator setup and quick daily numpad unlock.
+- **Optional One-Time Organizer Activation Secret**: Build-time SHA-256 secret gate (`ENABLE_ACTIVATION_GATE` + `APP_ACTIVATION_HASH`) to protect distributed APKs from unauthorized installs. Permanently displays *"Unable to launch app"* after 3 invalid activation attempts. Can be disabled per build via `--dart-define=ENABLE_ACTIVATION_GATE=false` or the GitHub Actions manual dispatch toggle.
+- **Manual Lock & PIN Change**: Change PIN or immediately lock the app from **Settings**.
 
-### 2. Book Selection Screen
-- Currently showing: **Bhagavatam** (active)
-- Coming soon: Sivapuranam (11 days), Ramayanam (9 days)
-- **Sessions icon** for managing reading sessions
-- **Profile icon** at top right for quick access to settings
-- Easily extensible to add more books
+### 2. Calendar Sessions (`SessionsScreen` & `CreateSessionScreen`)
+- Interactive monthly calendar with color-coded session markers (`Active`, `Upcoming`, `Completed`).
+- Tapping a date on the calendar before tapping **New Session** auto-populates the Start and End dates (7 days for Bhagavatam).
+- **Optional Separate Mahatmyam Eve (`Day 0`)**: Schedules the 6 Bhagavata Mahatmyam chapters (504 slokas) on the previous evening (`startDate - 1 day`) with multi-Adhyayam bulk assignment.
+- **45 Important Adhyayams (Sponsor Auto-Assignment)**: Optionally pre-assigns the 45 canonical important chapters (e.g., *Kunthi Stuthi*, *Bheeshma Stuthi*, *Narayana Kavacham*, *Gajendra Moksham*, *Gopika Geetham*, *Rukmini Vivaham*) to the event Sponsor, editable per day via **Change Day Sponsor**.
+- **Snapshotted Category Ranges**: Active sloka capacity ranges from **Settings** are snapshotted into each session at creation time so later global changes never alter existing sessions.
 
-### 3. Sessions Management Screen ⭐ NEW
-- **Calendar View** with color-coded sessions
-- View all reading sessions across time
-- Sessions displayed by:
-  - **Active**: Currently ongoing sessions (green)
-  - **Upcoming**: Future sessions (blue)
-  - **Completed**: Past sessions (grey)
-- Click any day to see sessions on that date
-- Color-coded dots on calendar for quick identification
-- Create new sessions with custom configurations
-- View session details with reader count and dates
-- Delete sessions when needed
+### 3. Day Planning & Session-Wide Search (`DayPlanningScreen`)
+- Lists **Mahatmyam Eve** (if enabled) + **Days 1–7** with effective Adhyayam/sloka progress bars, waitlist counts, per-day sponsor counts, and carry-forward badges (`carried in` / `carried forward`).
+- **Session-Wide Search**: Find any assigned or waitlisted reader across all days and jump directly to their day.
+- **Mark Day as Done**: Prompts to carry forward remaining open Adhyayams before marking a day completed (read-only).
+- **Full-Session CSV Export**: Export all days into a single UTF-8 (with BOM) RFC 4180 CSV file.
 
-### 4. Create Session Screen ⭐ NEW
-- **Session Name**: Give each reading period a unique name (e.g., "Bhagavatam December 2025")
-- **Book Selection**: Choose which book for this session
-- **Date Range**: Set start and end dates for the reading period (auto-populated when creating a session from a selected calendar date)
-- **Color Selection**: Choose from 10 colors for calendar visualization
-- **Day Configuration**: Canonical 7-day Saptaham schedule for Bhagavatam (or custom limits for other books)
-- **Reader Categories (Read-Only Snapshot)**: Displays the active category sloka ranges configured in Profile & Settings and snapshots them with the created session
-- Each session maintains its own:
-  - Day limits (7 days for Bhagavatam)
-  - Snapshotted category settings from creation time
-  - Reader assignments
+### 4. Day Workspace & Reader Assignment (`ReaderAssignmentScreen`)
+- **Canonical Saptaham Schedule**: Atomic **1 Reader = 1 Adhyayam** across **335 Adhyayams / 14,099 slokas** (plus 6 Mahatmyam Adhyayams / 504 slokas when enabled).
+- **Capacity-Based Auto-Suggestion**: Default Bhagavatam sloka bands (editable in **Settings**):
+  - **Category A**: `50+ slokas` (Green)
+  - **Category B**: `40–49 slokas` (Blue)
+  - **Category C**: `30–39 slokas` (Orange)
+  - **Category D**: `<30 slokas` (Red)
+  - Selecting a category suggests the first unassigned matching Adhyayam in reading order (with nearest-sloka fallback and manual override).
+- **Rightmost Vertical Timeline Ruler (`6 AM – 12 PM`)**: Continuous scroll-synced ruler rail along the right edge of Days 1–7 displaying `6 AM` start, sloka-weighted `:30` mid-hour graduations, and bold `7 AM`–`12 PM` target milestones (`7 AM`–`9 AM` + `After 9 AM` on Day 7; automatically omitted on Mahatmyam Eve).
+- **Direct Edit & Waitlist Promotion/Swap**: Tap **Edit** on any assigned row to rename, change capacity/Sponsor flag, or 1-tap swap with a waitlisted reader. Queue extra readers via the **Waitlist** chip inside **Add Reader** or the **Waitlist** tab, and promote them in 1 tap when a reader backs out.
+- **Session-Scoped Saved Reader Autocomplete**: Automatically remembers assigned readers (name + last category) across days of a session for fast type-ahead pill selection.
+- **End-of-Day Carry Forward (Whole & Partial Slokas)**: Carry unfinished whole Adhyayams or split a partially read Adhyayam at the last completed sloka to the next day, with 1-tap **Undo** and multi-day chaining support.
+- **Responsive Tablet & Phone Layouts**: Two-pane layout at `>= 1080dp` (landscape tablet / desktop) and breathable single-pane layout with top bordered **Add Reader** button on phones and portrait tablets.
+- **Day AppBar (`Search` + `⋮` More)**: Inline day search plus `⋮` menu containing **Export Day CSV** (available in active and read-only modes), **Change Day Sponsor**, **Carry Forward Unfinished**, **Saved Readers**, **Add to Waitlist**, and **Clear All Readers**.
 
-### 5. Profile & Settings Screen
-- User profile information display
-- **Default Day Configuration** for each book:
-  - Bhagavatam: Canonical 7-day Saptaham schedule (**335 Adhyayams / 14,099 slokas**, with optional **6 Mahatmyam Adhyayams / 504 slokas** on Day 1)
-  - Other books: Configurable maximum **slokas, paragraphs, and chapters** per day
-- **Default Reader Categories** per book (Bhagavatam Saptaham sloka ranges — editable exclusively here):
-  - **Category A**: `50+ slokas`
-  - **Category B**: `40–49 slokas`
-  - **Category C**: `30–39 slokas`
-  - **Category D**: `<30 slokas`
-- Expandable sections for each book
-- Settings snapshotted into newly created sessions
-- Logout option
+---
 
-### 6. Reader Assignment Screen & CSV Export
-- **Canonical Bhagavatam Saptaham assignment**:
-  - Atomic **1 Reader = 1 Adhyayam** assignment with reading-order schedule and large legible typography
-  - **Auto-suggestion**: Pick a reader capacity (`A`, `B`, `C`, `D`) to auto-suggest the first available matching Adhyayam (with nearest-sloka fallback if exhausted and manual override)
-  - **Quick assign**: Tap any open Adhyayam row to assign a reader directly with its derived category pre-selected
-  - **Responsive layout**: Two-pane layout on desktop/tablet (`>=900px`) and single-column list + `Add Reader` sheet on mobile (`<900px`) with `All / Open / Assigned` filter chips
-  - **Non-shifting delete**: Removing a reader frees only that Adhyayam without altering any other reader's assignment
-- **Day-Wise & Full-Session CSV Export**:
-  - Export any individual day or all 7 days to RFC 4180 UTF-8 (with BOM) CSV across mobile, desktop, and web (`Session Name`, `Book`, `Day`, `Date`, `Reading Order`, `Skandham`, `Adhyayam`, `Slokas`, `Adhyayam Category`, `Assignment Status`, `Reader Name`, `Reader Category`, `Assigned At`)
-- **Legacy counter mode** (non-canonical books):
-  - Tracks slokas, paragraphs, and chapters sequentially across days with progress bars and recalculating deletes
-- Clear all readers option
+## Development & Running Locally
 
-## How to Use
+### Prerequisites
+- Flutter SDK (`stable` channel, Dart 3.9+)
+- **Linux desktop**: install GTK 3 development headers before building:
+  ```bash
+  sudo apt install -y libgtk-3-dev
+  ```
 
-### Getting Started
-
-1. **Launch the app** - You'll see the Login screen
-   - Enter your name and email
-   - Click "Sign In"
-   - Your profile is saved for future sessions
-
-2. **Select a book** - Choose Bhagavatam
-
-### Managing Sessions
-
-3. **Create a Reading Session**
-   - Click the **Sessions icon** (calendar with notes) in the top bar
-   - Click **"New Session"** button
-   - Fill in session details:
-     - **Name**: e.g., "Bhagavatam December 2025"
-     - **Book**: Bhagavatam
-     - **Start Date**: When reading begins
-     - **End Date**: When reading ends (typically 7 days later for Bhagavatam)
-     - **Color**: Choose a color for calendar visualization
-   - Configure **Day Settings**:
-     - Set maximum **lines, paragraphs, and chapters** for each of the 7 days
-     - Each day can have different limits for all three metrics
-   - Configure **Category Settings**:
-     - Set **lines, paragraphs, and chapters** for categories A, B, C, D
-     - All values customizable per category
-   - Click **"Create Session"**
-
-4. **View Sessions in Calendar**
-   - Calendar shows all sessions with colored dots
-   - Click any date to see sessions on that day
-   - Sessions show status badges (Active/Upcoming/Completed)
-   - View session details by clicking on any session
-   - Delete old sessions if needed
-
-### Daily Reading Management
-
-5. **Assign readers** - During active session:
-   - From book selection, tap on Bhagavatam
-   - See current day indicator (Day X of 7)
-   - Check **triple progress bars** for lines, paragraphs, and chapters
-   - Enter the reader's name
-   - Select their category (A, B, C, or D) - shows lines, paragraphs, and chapters (e.g., "100L, 10¶, 5Ch")
-   - Click "Add Reader"
-   - App automatically:
-     - Assigns **line numbers** (e.g., Lines 1-100)
-     - Assigns **paragraph numbers** (e.g., Paragraphs 1-10)
-     - Assigns **chapter numbers** (e.g., Chapters 1-5)
-     - Records punch-in time
-     - Checks **all three** day limits (lines, paragraphs, and chapters)
-     - Prompts to move to next day if any limit is reached
-   - Success message shows all three assignments (e.g., "Lines 1-100, Paragraphs 1-10, Chapters 1-5")
-
-6. **Manage Reader Assignments**:
-   - View all readers in reverse chronological order (newest first)
-   - Each reader card shows:
-     - Name and category badge
-     - Line range with total count
-     - Paragraph range with total count (marked with ¶ symbol)
-     - Chapter range with total count (marked with ch symbol)
-     - Punch-in timestamp
-   - **Delete individual readers**:
-     - Click the red delete icon on any reader card
-     - Confirmation dialog shows what will be removed
-     - Line and paragraph positions automatically recalculate
-     - Next assignment continues from last reader
-   - **Clear all readers**:
-     - Click trash icon in app bar
-     - Resets to Day 1, Line 1, Paragraph 1
-
-7. **Day Management**:
-   - App tracks which day you're on (1-7 for Bhagavatam)
-   - Monitors **both lines and paragraphs** usage
-   - When approaching either limit, corresponding progress bar turns orange
-   - When **either** limit is reached, app asks to move to next day
-   - All reader assignments are preserved across days
-
-### Settings Management
-
-8. **Default Settings** (Profile Screen)
-   - Access via profile icon
-   - Set default configurations for new sessions
-   - Configure **lines and paragraphs** for both day limits and categories
-   - These become templates for session creation
-
-9. **Session-Specific Settings**
-   - Each session has its own configuration
-   - Modify during session creation
-   - Settings remain with that session
-
-## Book Configuration
-
-### Currently Active:
-- **Bhagavatam**: 7 days reading cycle
-
-### Coming Soon:
-- **Ramayanam**: 9 days reading cycle
-- **Sivapuranam**: 11 days reading cycle
-
-## Technical Details
-
-- Built with Flutter
-- Uses SharedPreferences for local data persistence
-- User profiles with saved login state
-- Day configuration system:
-  - Configurable number of days per book
-  - Maximum lines per day limit
-  - Automatic day progression
-- Category settings stored per book
-- Supports multiple books with separate configurations
-- Automatic line tracking across reader assignments and days
-- Color-coded categories for easy identification:
-  - Category A: Green
-  - Category B: Blue
-  - Category C: Orange
-  - Category D: Red
-
-## Running the App
-
-### On Web (Chrome)
+### Run Commands
 ```bash
-# Get dependencies
 flutter pub get
 
-# Run on Chrome
+# Linux desktop
+flutter run -d linux
+
+# Android device / emulator
+flutter run
+
+# Web (Chrome)
 flutter run -d chrome
 
-# Run with mobile dimensions
-flutter run -d chrome --web-browser-flag "--window-size=412,915"
+# Optional: run locally without PIN lock during development
+flutter run -d linux --dart-define=ENABLE_PIN_LOCK=false
+
+# Optional: test Organizer Secret activation gate locally
+flutter run -d linux \
+  --dart-define=ENABLE_ACTIVATION_GATE=true \
+  --dart-define=APP_ACTIVATION_CODE=MY-LOCAL-SECRET
 ```
 
-### On Android
+### Verification & Tests
 ```bash
-# Setup Android Studio first (see below)
-
-# Run on connected device or emulator
-flutter run
+flutter analyze --no-pub
+flutter test --no-pub
 ```
 
-### Setting Up Android Development
+---
 
-1. **Install Android Studio** from https://developer.android.com/studio
-2. **During installation**, ensure you select:
-   - Android SDK
-   - Android SDK Platform
-   - Android Virtual Device (AVD)
-3. **After installation**:
-   ```bash
-   flutter doctor --android-licenses
-   ```
-   Accept all licenses
-4. **Create an emulator** in Android Studio:
-   - Tools → Device Manager → Create Device
-   - Choose Pixel 6 (phone) or Pixel Tablet (tablet)
-   - Select system image (Android 13+)
-5. **Run the app**:
-   ```bash
-   flutter run
-   ```
+## Building Release APKs & CI
 
-## Data Persistence
+Release builds use `--split-per-abi` to generate smaller per-architecture APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`).
 
-All data is stored locally on the device:
-- User profile and login state
-- Category configurations per book
-- Reader assignments per book
-- Current line number per book
+```bash
+# Unprotected APK (PIN lock only, no Organizer Secret gate)
+flutter build apk --release --split-per-abi \
+  --dart-define=ENABLE_ACTIVATION_GATE=false
 
-Data persists across app restarts until explicitly cleared or logged out.
+# Protected APK (PIN lock + Organizer Secret gate)
+HASH=$(printf '%s' "YOUR-ORGANIZER-SECRET" | sha256sum | awk '{print $1}')
+flutter build apk --release --split-per-abi \
+  --dart-define=ENABLE_ACTIVATION_GATE=true \
+  --dart-define=APP_ACTIVATION_HASH="$HASH"
+```
+
+### GitHub Actions (`.github/workflows/dart.yml`)
+- Runs `flutter analyze`, `flutter test`, and builds split-per-ABI APKs on pushes/PRs to `main` and `v*` tags.
+- Configure repository secret `APP_ACTIVATION_CODE` to embed the SHA-256 activation hash in protected builds.
+- Trigger **Actions → Flutter CI → Run workflow** with `enable_activation_gate` checked (`true`) or unchecked (`false`) to build protected or open APKs on demand.
+
+---
+
+## Architecture Overview
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the current module layout, local `SharedPreferences` schema, schedule overlay model, and security design.

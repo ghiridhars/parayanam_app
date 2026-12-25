@@ -1,8 +1,10 @@
+import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reader_app/models/bhagavatam_schedule.dart';
 import 'package:reader_app/models/reader_category.dart';
+import 'package:reader_app/models/saved_reader.dart';
 import 'package:reader_app/widgets/assign_reader_form.dart';
 
 void main() {
@@ -18,8 +20,10 @@ void main() {
     Future<String?> Function(String, ReaderCategory, AdhyayamEntry)? onSubmit,
     Future<String?> Function(String, String?)? onSubmitWaitlist,
     bool initialWaitlistMode = false,
+    List<SavedReader> savedReaders = const [],
     ValueChanged<String?>? onSelectedAdhyayamChanged,
     VoidCallback? onGoToNextDay,
+    TargetPlatform? platform,
   }) async {
     tester.view.physicalSize = const Size(420, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -28,6 +32,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        theme: ThemeData(platform: platform),
         home: Scaffold(
           body: SingleChildScrollView(
             padding: const EdgeInsets.all(16),
@@ -39,6 +44,7 @@ void main() {
               onSubmit: onSubmit ?? (_, _, _) async => null,
               onSubmitWaitlist: onSubmitWaitlist,
               initialWaitlistMode: initialWaitlistMode,
+              savedReaders: savedReaders,
               onSelectedAdhyayamChanged: onSelectedAdhyayamChanged,
               onGoToNextDay: onGoToNextDay,
             ),
@@ -290,6 +296,168 @@ void main() {
       expect(submitted.length, 2);
       expect(submitted.last.name, 'Overflow Reader');
       expect(submitted.last.pref, isNull);
+    });
+
+    testWidgets('typing letters suggests saved readers and tapping fills name, category, and auto-suggested Adhyayam', (tester) async {
+      final notifiedIds = <String?>[];
+      await pumpForm(
+        tester,
+        unassigned: day1Entries.take(10).toList(),
+        savedReaders: [
+          SavedReader(
+            name: 'Raghavan',
+            categoryId: 'B',
+            updatedAt: DateTime(2026, 12, 11, 9, 0),
+          ),
+          SavedReader(
+            name: 'Meera',
+            categoryId: 'A',
+            updatedAt: DateTime(2026, 12, 11, 9, 5),
+          ),
+        ],
+        onSelectedAdhyayamChanged: notifiedIds.add,
+      );
+
+      final nameField = find.byKey(const Key('assign_reader_name_field'));
+      await tester.tap(nameField);
+      await tester.enterText(nameField, 'Rag');
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('saved_reader_suggestions')), findsOneWidget);
+      final ragOption = find.byKey(const ValueKey('saved_reader_option_raghavan'));
+      expect(ragOption, findsOneWidget);
+
+      // Simulate a real multi-frame human mouse click (PointerDown -> 80ms frame -> PointerUp)
+      // to verify TextFieldTapRegion prevents premature unfocus before onTap fires.
+      final gesture = await tester.startGesture(tester.getCenter(ragOption));
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(ragOption, findsOneWidget);
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      // Name field populated, suggestions close, Category B selected, and s1_ch3 auto-suggested
+      final field = tester.widget<TextField>(nameField);
+      expect(field.controller?.text, 'Raghavan');
+      expect(find.byKey(const Key('saved_reader_suggestions')), findsNothing);
+      final chipB = tester.widget<ChoiceChip>(find.byKey(const Key('category_chip_B')));
+      expect(chipB.selected, isTrue);
+      expect(notifiedIds.last, 's1_ch3');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('typing full exact short name ("das") keeps suggestion visible until clicked and auto-selects saved category', (tester) async {
+      final notifiedIds = <String?>[];
+      await pumpForm(
+        tester,
+        unassigned: day1Entries.take(10).toList(),
+        savedReaders: [
+          SavedReader(
+            name: 'das',
+            categoryId: 'C',
+            updatedAt: DateTime(2026, 12, 11, 9, 0),
+          ),
+        ],
+        onSelectedAdhyayamChanged: notifiedIds.add,
+      );
+
+      final nameField = find.byKey(const Key('assign_reader_name_field'));
+      await tester.tap(nameField);
+      await tester.enterText(nameField, 'das');
+      await tester.pumpAndSettle();
+
+      // Exact short name match MUST remain visible so the admin can click it to apply Category C
+      expect(find.byKey(const Key('saved_reader_suggestions')), findsOneWidget);
+      final dasOption = find.byKey(const ValueKey('saved_reader_option_das'));
+      expect(dasOption, findsOneWidget);
+
+      await tester.tap(dasOption);
+      await tester.pumpAndSettle();
+
+      final field = tester.widget<TextField>(nameField);
+      expect(field.controller?.text, 'das');
+      expect(find.byKey(const Key('saved_reader_suggestions')), findsNothing);
+      final chipC = tester.widget<ChoiceChip>(find.byKey(const Key('category_chip_C')));
+      expect(chipC.selected, isTrue);
+      expect(notifiedIds.last, 's1_ch2'); // 34 slokas (first Category C match)
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Linux desktop mouse click selects saved reader even if focus is lost mid-click, and outside tap dismisses suggestions', (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        final notifiedIds = <String?>[];
+        await pumpForm(
+          tester,
+          platform: TargetPlatform.linux,
+          unassigned: day1Entries.take(10).toList(),
+          savedReaders: [
+            SavedReader(
+              name: 'das',
+              categoryId: 'D',
+              updatedAt: DateTime(2026, 12, 11, 9, 0),
+            ),
+          ],
+          onSelectedAdhyayamChanged: notifiedIds.add,
+        );
+
+        final nameField = find.byKey(const Key('assign_reader_name_field'));
+        await tester.tap(nameField);
+        await tester.enterText(nameField, 'da');
+        await tester.pumpAndSettle();
+
+        // Tapping outside (Category A chip) dismisses suggestions cleanly
+        expect(find.byKey(const Key('saved_reader_suggestions')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('category_chip_A')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('saved_reader_suggestions')), findsNothing);
+
+        // Re-focus and type 'da' -> simulate touch tap where FocusNode loses focus mid-click
+        await tester.tap(nameField);
+        await tester.enterText(nameField, 'da');
+        await tester.pumpAndSettle();
+        final dasOption = find.byKey(const ValueKey('saved_reader_option_das'));
+        expect(dasOption, findsOneWidget);
+
+        final touchGesture = await tester.startGesture(tester.getCenter(dasOption));
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pump(const Duration(milliseconds: 80));
+        // Pill must remain mounted despite mid-click focus loss
+        expect(dasOption, findsOneWidget);
+        await touchGesture.up();
+        await tester.pumpAndSettle();
+
+        expect(tester.widget<TextField>(nameField).controller?.text, 'das');
+        expect(
+          tester.widget<ChoiceChip>(find.byKey(const Key('category_chip_D'))).selected,
+          isTrue,
+        );
+        expect(notifiedIds.last, 's1_ch1'); // 23 slokas (first Category D match)
+
+        // Now test primary mouse click on Linux desktop (PointerDeviceKind.mouse)
+        await tester.tap(nameField);
+        await tester.enterText(nameField, 'd');
+        await tester.pumpAndSettle();
+        expect(dasOption, findsOneWidget);
+
+        final mouseGesture = await tester.startGesture(
+          tester.getCenter(dasOption),
+          kind: PointerDeviceKind.mouse,
+          buttons: kPrimaryMouseButton,
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        await mouseGesture.up();
+        await tester.pumpAndSettle();
+
+        expect(tester.widget<TextField>(nameField).controller?.text, 'das');
+        expect(find.byKey(const Key('saved_reader_suggestions')), findsNothing);
+        expect(
+          tester.widget<ChoiceChip>(find.byKey(const Key('category_chip_D'))).selected,
+          isTrue,
+        );
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
     });
   });
 }

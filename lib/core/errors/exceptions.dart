@@ -29,23 +29,3 @@ class AuthenticationException extends AppException {
 class StorageException extends AppException {
   const StorageException(super.message, {super.code, super.originalError});
 }
-
-/// Exception thrown when data parsing/serialization fails.
-class DataParsingException extends AppException {
-  const DataParsingException(super.message, {super.code, super.originalError});
-}
-
-/// Exception thrown when a resource is not found.
-class NotFoundException extends AppException {
-  const NotFoundException(super.message, {super.code});
-}
-
-/// Exception thrown when an operation is not permitted.
-class PermissionException extends AppException {
-  const PermissionException(super.message, {super.code});
-}
-
-/// Exception thrown when business rules are violated.
-class BusinessRuleException extends AppException {
-  const BusinessRuleException(super.message, {super.code});
-}

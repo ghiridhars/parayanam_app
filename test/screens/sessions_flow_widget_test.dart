@@ -21,6 +21,7 @@ import 'package:reader_app/screens/sessions_screen.dart';
 import 'package:reader_app/services/csv_export_service.dart';
 import 'package:reader_app/services/data_service.dart';
 import 'package:reader_app/widgets/assign_reader_form.dart';
+import 'package:reader_app/widgets/timeline_ruler_rail.dart';
 
 void main() {
   late DataService dataService;
@@ -124,55 +125,61 @@ void main() {
 
         await dataService.setDemoUser(demoUser);
         final today = DateTime.now();
-        final completedEnd = DateTime(today.year, today.month, today.day - 1);
+        final todayDate = DateTime(today.year, today.month, today.day);
+        final completedEnd = DateTime(todayDate.year, todayDate.month, todayDate.day - 1);
         final completedStart = DateTime(completedEnd.year, completedEnd.month, completedEnd.day - 6);
 
-        // Ensure it falls in current month for immediate list display
-        final safeStart = completedEnd.month == today.month
-            ? completedStart
-            : DateTime(today.year, today.month, 1);
-        final safeEnd = DateTime(safeStart.year, safeStart.month, safeStart.day + 6);
-        // Only assert completed flow if safeEnd is strictly in the past
-        if (safeEnd.isBefore(DateTime(today.year, today.month, today.day))) {
-          final session = ReadingSession(
-            id: 'completed-1',
-            name: 'Completed Bhagavatam',
-            bookId: bhagavatam.id,
-            startDate: safeStart,
-            endDate: safeEnd,
-            userProfileId: demoUser.id,
-            readerIds: const [],
-            colorCode: AppConstants.sessionColors[1],
-          );
-          await dataService.saveReadingSession(session);
+        final session = ReadingSession(
+          id: 'completed-1',
+          name: 'Completed Bhagavatam',
+          bookId: bhagavatam.id,
+          startDate: completedStart,
+          endDate: completedEnd,
+          userProfileId: demoUser.id,
+          readerIds: const [],
+          colorCode: AppConstants.sessionColors[1],
+        );
+        await dataService.saveReadingSession(session);
 
-          await tester.pumpWidget(
-            MaterialApp(
-              home: SessionsScreen(
-                userProfile: demoUser,
-                selectedBook: bhagavatam,
-              ),
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SessionsScreen(
+              userProfile: demoUser,
+              selectedBook: bhagavatam,
             ),
-          );
-          await tester.pumpAndSettle();
+          ),
+        );
+        await tester.pumpAndSettle();
 
-          expect(tester.takeException(), isNull);
+        expect(tester.takeException(), isNull);
 
-          await tester.ensureVisible(find.text('Completed Bhagavatam'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Completed Bhagavatam'));
-          await tester.pumpAndSettle();
-
-          final viewButton = find.text('View Session (Completed)');
-          expect(viewButton, findsOneWidget);
-          await tester.ensureVisible(viewButton);
-          await tester.pumpAndSettle();
-          await tester.tap(viewButton);
-          await tester.pumpAndSettle();
-
-          expect(find.byType(DayPlanningScreen), findsOneWidget);
-          expect(find.textContaining('read-only'), findsOneWidget);
+        // If today is the 1st of a month, the completed session falls in the prior month — navigate back once
+        if (find.text('Completed Bhagavatam').evaluate().isEmpty) {
+          final prevMonthBtn = find.byIcon(Icons.chevron_left);
+          if (prevMonthBtn.evaluate().isNotEmpty) {
+            await tester.tap(prevMonthBtn.first);
+            await tester.pumpAndSettle();
+          }
         }
+        if (find.text('Show All Month').evaluate().isNotEmpty) {
+          await tester.tap(find.text('Show All Month'));
+          await tester.pumpAndSettle();
+        }
+
+        await tester.ensureVisible(find.text('Completed Bhagavatam'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Completed Bhagavatam'));
+        await tester.pumpAndSettle();
+
+        final viewButton = find.text('View Session (Completed)');
+        expect(viewButton, findsOneWidget);
+        await tester.ensureVisible(viewButton);
+        await tester.pumpAndSettle();
+        await tester.tap(viewButton);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(DayPlanningScreen), findsOneWidget);
+        expect(find.textContaining('read-only'), findsOneWidget);
       },
     );
 
@@ -196,7 +203,11 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    Future<ReadingSession> seedSaptahamSession(String id) async {
+    Future<ReadingSession> seedSaptahamSession(
+      String id, {
+      bool includeMahatmyam = false,
+      bool separateMahatmyamDay = false,
+    }) async {
       await dataService.setDemoUser(demoUser);
       final session = ReadingSession(
         id: id,
@@ -207,6 +218,8 @@ void main() {
         userProfileId: demoUser.id,
         readerIds: const [],
         colorCode: AppConstants.sessionColors[0],
+        includeMahatmyam: includeMahatmyam,
+        separateMahatmyamDay: separateMahatmyamDay,
       );
       await dataService.saveReadingSession(session);
       return session;
@@ -597,6 +610,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        await tester.tap(find.byKey(const Key('day_more_menu')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('export_day_csv_button')));
         await tester.pumpAndSettle();
         expect(find.text('Day 1 CSV exported'), findsOneWidget);
@@ -713,7 +728,7 @@ void main() {
             bookId: bhagavatam.id,
             dayNumber: 1,
             sessionId: session.id,
-            adhyayamId: 'mahatmyam_ch1',
+            adhyayamId: 'mahatmyam_1',
             skandhamName: 'Mahatmyam',
             adhyayamNumber: 1,
             slokaCount: 80,
@@ -1358,6 +1373,445 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Waitlist (0)'), findsOneWidget);
         expect(await dataService.loadSessionWaitlist(session.id), isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Saved readers auto-save on Day 1, autocomplete with saved category on Day 2, and can be deleted in ProfileScreen Settings',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final session = await seedSaptahamSession('saptaham-saved-flow');
+
+        // 1. Assign "Raghavan" (Category B) on Day 1
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReaderAssignmentScreen(
+              key: const ValueKey('saved_day_1'),
+              book: bhagavatam,
+              userProfile: demoUser,
+              session: session,
+              selectedDay: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('assign_reader_name_field')),
+          'Raghavan',
+        );
+        final day1ChipB = find.byKey(const Key('category_chip_B'));
+        await tester.ensureVisible(day1ChipB);
+        await tester.pumpAndSettle();
+        await tester.tap(day1ChipB);
+        await tester.pumpAndSettle();
+        final day1AssignBtn = find.byKey(const Key('assign_reader_button'));
+        await tester.ensureVisible(day1AssignBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(day1AssignBtn);
+        await tester.pumpAndSettle();
+
+        // 2. Open Day 2 -> type "Rag" -> tap suggestion -> Category B auto-selects and assigns!
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReaderAssignmentScreen(
+              key: const ValueKey('saved_day_2'),
+              book: bhagavatam,
+              userProfile: demoUser,
+              session: session,
+              selectedDay: 2,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final nameField = find.byKey(const Key('assign_reader_name_field'));
+        await tester.ensureVisible(nameField);
+        await tester.tap(nameField);
+        await tester.enterText(nameField, 'Rag');
+        await tester.pumpAndSettle();
+
+        final suggestion = find.byKey(
+          const ValueKey('saved_reader_option_raghavan'),
+        );
+        expect(suggestion, findsOneWidget);
+        await tester.ensureVisible(suggestion);
+        await tester.tap(suggestion);
+        await tester.pumpAndSettle();
+
+        final chipB = tester.widget<ChoiceChip>(
+          find.byKey(const Key('category_chip_B')),
+        );
+        expect(chipB.selected, isTrue);
+
+        final day2AssignBtn = find.byKey(const Key('assign_reader_button'));
+        await tester.ensureVisible(day2AssignBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(day2AssignBtn);
+        await tester.pumpAndSettle();
+
+        final allReaders = await dataService.loadSessionReaders(session.id);
+        expect(allReaders.where((r) => r.dayNumber == 2 && r.name == 'Raghavan' && r.categoryId == 'B').length, 1);
+
+        // 3. Open ProfileScreen Settings -> verify Saved Readers card lists Raghavan and delete it
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ProfileScreen(
+              userProfile: demoUser,
+              selectedBookId: bhagavatam.id,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('settings_saved_readers_card')), findsOneWidget);
+        final deleteIcon = find.byKey(
+          const ValueKey('delete_saved_reader_raghavan'),
+        );
+        await tester.ensureVisible(deleteIcon);
+        await tester.pumpAndSettle();
+        await tester.tap(deleteIcon);
+        await tester.pumpAndSettle();
+
+        expect(
+          await dataService.loadSavedReaders(
+            sessionId: session.id,
+            bookId: bhagavatam.id,
+          ),
+          isEmpty,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'End-of-day Carry Forward supports partial sloka split + trailing chapters, Undo, and Mark Day as Done prompt',
+      (tester) async {
+        tester.view.physicalSize = const Size(800, 1280);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final session = await seedSaptahamSession('saptaham-cf-flow');
+
+        // 1. Open Day 1 -> tap Carry Forward -> Partial Slokas on s3_ch20 after sloka 25 + carry remaining 2 chapters (Ch 21, Ch 22)
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReaderAssignmentScreen(
+              key: const ValueKey('cf_day_1'),
+              book: bhagavatam,
+              userProfile: demoUser,
+              session: session,
+              selectedDay: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final cfBtn = find.byKey(const Key('day_carry_forward_button'));
+        await tester.ensureVisible(cfBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(cfBtn);
+        await tester.pumpAndSettle();
+
+        // Switch to Partial Slokas mode
+        await tester.tap(find.byKey(const Key('cf_mode_partial')));
+        await tester.pumpAndSettle();
+
+        // Pick Sk III • Ch 20 (53 slokas)
+        await tester.tap(find.byKey(const Key('partial_split_adhyayam_dropdown')));
+        await tester.pumpAndSettle();
+        final ch20Item = find.textContaining('Sk III • Ch 20').last;
+        await tester.ensureVisible(ch20Item);
+        await tester.tap(ch20Item);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('partial_last_completed_sloka_field')),
+          '25',
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('partial_split_preview')), findsOneWidget);
+        expect(find.textContaining('Slokas 26–53 (28 slokas)'), findsOneWidget);
+
+        // Confirm (also-carry-remaining checkbox is checked by default, moving Ch 21 & Ch 22 too!)
+        await tester.tap(find.byKey(const Key('confirm_carry_forward_button')));
+        await tester.pumpAndSettle();
+
+        final cfs = await dataService.loadSessionCarryForwards(session.id);
+        expect(cfs.length, 3); // s3_ch20 partial + s3_ch21 + s3_ch22
+
+        // 2. Open Day 2 -> #1 is Skandham III • Adhyayam 20 (Slokas 26–53) with From Day 1 badge!
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReaderAssignmentScreen(
+              key: const ValueKey('cf_day_2'),
+              book: bhagavatam,
+              userProfile: demoUser,
+              session: session,
+              selectedDay: 2,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Skandham III • Adhyayam 20 (Slokas 26–53)'),
+          findsOneWidget,
+        );
+        expect(find.text('From Day 1'), findsWidgets);
+
+        // 3. Open DayPlanningScreen -> tap Mark as done on Day 1 -> prompts to Carry Forward remaining Open Adhyayams!
+        await tester.pumpWidget(
+          MaterialApp(
+            home: DayPlanningScreen(
+              session: session,
+              book: bhagavatam,
+              userProfile: demoUser,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('3 carried forward'), findsOneWidget);
+        expect(find.textContaining('↪ 3 carried in'), findsOneWidget);
+
+        final markDoneDay1 = find.descendant(
+          of: find.byKey(const ValueKey('day_card_1')),
+          matching: find.byTooltip('Mark as done'),
+        );
+        await tester.tap(markDoneDay1);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('carry_open_and_mark_done_button')), findsOneWidget);
+        expect(find.byKey(const Key('custom_carry_before_done_button')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('mark_done_anyway_button')));
+        await tester.pumpAndSettle();
+
+        final statuses = await dataService.loadDayStatuses(session.id, 7);
+        expect(statuses.firstWhere((s) => s.dayNumber == 1).isDone, isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'ReaderAssignmentScreen renders rightmost vertical timeline ruler on Day 1 (6 AM, 7 AM, 7:30, isolated Important bands) and hides it on Mahatmyam Eve',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final session = await seedSaptahamSession(
+          'saptaham-ruler-flow',
+          includeMahatmyam: true,
+          separateMahatmyamDay: true,
+        );
+
+        // 1. Day 1 displays rightmost vertical ruler starting at 6 AM and zero inline Target: badges
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReaderAssignmentScreen(
+              key: const ValueKey('ruler_day_1'),
+              book: bhagavatam,
+              userProfile: demoUser,
+              session: session,
+              selectedDay: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(TimelineRulerRail), findsWidgets);
+        expect(find.byKey(const ValueKey('ruler_start_s1_ch1')), findsOneWidget);
+        expect(find.text('6 AM'), findsOneWidget);
+        expect(find.textContaining('Target:'), findsNothing);
+
+        // Scroll right-pane ListView down to reveal s1_ch9 (7 AM) and s1_ch14 (7:30)
+        final scheduleList = find.byType(ListView);
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('ruler_milestone_s1_ch9')),
+          300,
+          scrollable: find.descendant(
+            of: scheduleList,
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('7 AM'), findsOneWidget);
+
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('ruler_mid_s1_ch14')),
+          300,
+          scrollable: find.descendant(
+            of: scheduleList,
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('7:30'), findsOneWidget);
+
+        // Filter to ★ Important -> isolated important chapters (s2_ch9, s3_ch13) display compact hour band fallbacks
+        await tester.tap(find.byKey(const Key('filter_important')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('ruler_milestone_s1_ch9')), findsOneWidget);
+        expect(find.byKey(const ValueKey('ruler_mid_s2_ch9')), findsOneWidget);
+        expect(find.text('9–10'), findsOneWidget);
+        expect(find.byKey(const ValueKey('ruler_mid_s3_ch13')), findsOneWidget);
+        expect(find.text('10–11'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // 2. Mahatmyam Eve (Day 0) hides the vertical timeline ruler completely
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReaderAssignmentScreen(
+              key: const ValueKey('ruler_day_0'),
+              book: bhagavatam,
+              userProfile: demoUser,
+              session: session,
+              selectedDay: 0,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(TimelineRulerRail), findsNothing);
+        expect(find.textContaining('Day 0'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Wave 1 regressions: Session search Clear clears field, Day cards show Sponsor badge, Edit session Mahatmyam creates Day 0, and wide Mahatmyam checkboxes sync to Bulk Assign',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final session = await seedSaptahamSession('saptaham-w1-reg');
+        await dataService.addReaderToSession(
+          session,
+          Reader(
+            id: 'sp-1',
+            name: 'Sri Sponsor',
+            categoryId: 'A',
+            punchInTime: DateTime(2026, 12, 11, 8, 0),
+            startLine: 1,
+            endLine: 52,
+            startParagraph: 1,
+            endParagraph: 1,
+            startChapter: 8,
+            endChapter: 8,
+            bookId: bhagavatam.id,
+            dayNumber: 1,
+            sessionId: session.id,
+            adhyayamId: 's1_ch8',
+            skandhamName: 'Skandham I',
+            adhyayamNumber: 8,
+            slokaCount: 52,
+            isSponsorAssignment: true,
+          ),
+          totalDays: 7,
+        );
+
+        // 1. DayPlanningScreen shows ★ 1 sponsor badge and Search Clear button clears TextField text
+        await tester.pumpWidget(
+          MaterialApp(
+            home: DayPlanningScreen(
+              session: session,
+              book: bhagavatam,
+              userProfile: demoUser,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('day_sponsor_badge_1')), findsOneWidget);
+        expect(find.text('★ 1 sponsor'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('session_search_button')));
+        await tester.pumpAndSettle();
+        final searchField = find.byKey(const Key('session_search_field'));
+        await tester.enterText(searchField, 'Sponsor');
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(searchField).controller?.text, 'Sponsor');
+
+        await tester.tap(find.byKey(const Key('session_search_clear_button')));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(searchField).controller?.text, isEmpty);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+
+        // 2. Enabling Mahatmyam while editing a non-Mahatmyam session sets separateMahatmyamDay = true
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => CreateSessionScreen(
+                        userProfile: demoUser,
+                        selectedBook: bhagavatam,
+                        editSession: session,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Edit'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Edit'));
+        await tester.pumpAndSettle();
+
+        final mahToggle = find.byKey(const Key('include_mahatmyam_switch'));
+        await tester.ensureVisible(mahToggle);
+        await tester.pumpAndSettle();
+        await tester.tap(mahToggle);
+        await tester.pumpAndSettle();
+
+        final updateBtn = find.widgetWithText(ElevatedButton, 'Update Session');
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, -1800));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(updateBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(updateBtn);
+        await tester.pumpAndSettle();
+
+        final updated = (await dataService.getAllReadingSessions())
+            .firstWhere((s) => s.id == session.id);
+        expect(updated.includeMahatmyam, isTrue);
+        expect(updated.separateMahatmyamDay, isTrue);
+        expect(updated.hasSeparateMahatmyamDay, isTrue);
+
+        // 3. Wide-screen Mahatmyam Eve tile checkbox syncs directly to inline Bulk Assign form
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReaderAssignmentScreen(
+              key: const ValueKey('w1_mah_sync'),
+              book: bhagavatam,
+              userProfile: demoUser,
+              session: updated,
+              selectedDay: 0,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Tap checkboxes on AdhyayamTile #1 & #2 in the right pane -> left Bulk Assign reflects 2 selected
+        await tester.tap(find.byKey(const ValueKey('bulk_check_mahatmyam_1')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('bulk_check_mahatmyam_2')));
+        await tester.pumpAndSettle();
+        expect(find.text('Assign 2 Adhyayams'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

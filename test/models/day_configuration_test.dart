@@ -97,8 +97,8 @@ void main() {
       expect(restored.maxParagraphs, original.maxParagraphs);
     });
 
-    test('DayConfiguration maxLines and maxParagraphs are mutable', () {
-      final config = DayConfiguration(
+    test('DayConfiguration is immutable and supports copyWith', () {
+      const config = DayConfiguration(
         dayNumber: 7,
         maxLines: 1000,
         maxParagraphs: 100,
@@ -107,11 +107,12 @@ void main() {
       expect(config.maxLines, 1000);
       expect(config.maxParagraphs, 100);
 
-      config.maxLines = 1500;
-      config.maxParagraphs = 150;
+      final updated = config.copyWith(maxLines: 1500, maxParagraphs: 150);
 
-      expect(config.maxLines, 1500);
-      expect(config.maxParagraphs, 150);
+      expect(config.maxLines, 1000);
+      expect(updated.dayNumber, 7);
+      expect(updated.maxLines, 1500);
+      expect(updated.maxParagraphs, 150);
     });
   });
 }

@@ -9,11 +9,12 @@ import '../core/utils/validators.dart';
 import '../models/user_profile.dart';
 import '../models/book.dart';
 import '../models/reader_category.dart';
+import '../models/reading_session.dart';
+import '../models/saved_reader.dart';
 import '../models/day_configuration.dart';
 import '../models/bhagavatam_schedule.dart';
 import '../services/data_service.dart';
 import '../services/pin_auth_service.dart';
-import 'login_screen.dart';
 import 'pin_lock_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -44,6 +45,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final Map<String, TextEditingController> _catChapterControllers = {};
   final Map<String, TextEditingController> _catMinLineControllers = {};
   final Map<String, TextEditingController> _catMaxLineControllers = {};
+  List<ReadingSession> _userSessions = [];
+  String? _selectedSavedReadersSessionId;
+  List<SavedReader> _sessionSavedReaders = [];
   bool _isLoading = true;
 
   @override
@@ -107,6 +111,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
       loadedDayConfigs[book.id] = dayConfigs;
     }
 
+    final userSessions = await _dataService.getAllReadingSessions()
+      ..sort((a, b) => b.startDate.compareTo(a.startDate));
+    final selectedSession = userSessions.isNotEmpty
+        ? (userSessions
+                .where((s) => s.id == _selectedSavedReadersSessionId)
+                .firstOrNull ??
+            userSessions.first)
+        : null;
+    final savedReaders = selectedSession != null
+        ? await _dataService.loadSavedReaders(
+            sessionId: selectedSession.id,
+            bookId: selectedSession.bookId,
+          )
+        : const <SavedReader>[];
+
     if (!mounted) return;
     _disposeControllers();
 
@@ -147,8 +166,70 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _bookDayConfigs
         ..clear()
         ..addAll(loadedDayConfigs);
+      _userSessions = userSessions;
+      _selectedSavedReadersSessionId = selectedSession?.id;
+      _sessionSavedReaders = savedReaders;
       _isLoading = false;
     });
+  }
+
+  Future<void> _selectSavedReadersSession(String? sessionId) async {
+    if (sessionId == null) return;
+    final session =
+        _userSessions.where((s) => s.id == sessionId).firstOrNull;
+    if (session == null) return;
+    final loaded = await _dataService.loadSavedReaders(
+      sessionId: session.id,
+      bookId: session.bookId,
+    );
+    if (!mounted) return;
+    setState(() {
+      _selectedSavedReadersSessionId = session.id;
+      _sessionSavedReaders = loaded;
+    });
+  }
+
+  Future<void> _deleteSavedReader(SavedReader reader) async {
+    final session = _userSessions
+        .where((s) => s.id == _selectedSavedReadersSessionId)
+        .firstOrNull;
+    if (session == null) return;
+    final updated = await _dataService.deleteSavedReader(
+      sessionId: session.id,
+      bookId: session.bookId,
+      name: reader.name,
+    );
+    if (!mounted) return;
+    setState(() => _sessionSavedReaders = updated);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Removed "${reader.name}" from saved readers'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+  }
+
+  Future<void> _clearSavedReadersForSession() async {
+    final session = _userSessions
+        .where((s) => s.id == _selectedSavedReadersSessionId)
+        .firstOrNull;
+    if (session == null) return;
+    await _dataService.clearSavedReaders(
+      sessionId: session.id,
+      bookId: session.bookId,
+    );
+    if (!mounted) return;
+    setState(() => _sessionSavedReaders = []);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Cleared saved readers for this session'),
+          backgroundColor: Colors.orange,
+        ),
+      );
   }
 
   Future<void> _saveCategories(String bookId) async {
@@ -392,36 +473,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Future<void> _logout() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Logout'),
-        content: const Text('Are you sure you want to logout?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Logout', style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      await _dataService.logoutUser();
-      if (!mounted) return;
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (context) => const LoginScreen()),
-        (route) => false,
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
@@ -611,6 +662,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
 
+                    // Saved Readers Directory (Session-scoped autocomplete list)
+                    _buildSavedReadersCard(),
+
                     // Category Settings for Each Book
                     Padding(
                       padding: const EdgeInsets.all(16.0),
@@ -639,29 +693,133 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ],
                       ),
                     ),
-
-                    // Logout Button (hidden in demo mode where auth is disabled)
-                    if (!AppConfig.isDemoMode)
-                      Padding(
-                        padding: const EdgeInsets.all(16.0),
-                        child: OutlinedButton.icon(
-                          onPressed: _logout,
-                          icon: const Icon(Icons.logout, color: Colors.red),
-                          label: const Text(
-                            'Logout',
-                            style: TextStyle(color: Colors.red),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                            side: const BorderSide(color: Colors.red),
-                          ),
-                        ),
-                      ),
                   ],
                 ),
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSavedReadersCard() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: Card(
+        key: const Key('settings_saved_readers_card'),
+        elevation: 2,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.people_outline, size: 22),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Saved Readers (Autocomplete)',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  if (_sessionSavedReaders.isNotEmpty)
+                    TextButton(
+                      key: const Key('clear_saved_readers_button'),
+                      onPressed: _clearSavedReadersForSession,
+                      child: const Text(
+                        'Clear All',
+                        style: TextStyle(color: Colors.red),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Readers assigned in a session are saved automatically so typing their name on later days suggests them with their category.',
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+              ),
+              const SizedBox(height: 12),
+              if (_userSessions.isEmpty)
+                Text(
+                  'No reading sessions yet. Create a session to manage its saved readers.',
+                  style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
+                )
+              else ...[
+                KeyedSubtree(
+                  key: ValueKey(
+                    'saved_readers_session_${_selectedSavedReadersSessionId ?? ''}',
+                  ),
+                  child: DropdownButtonFormField<String>(
+                    key: const Key('settings_saved_readers_session_dropdown'),
+                    initialValue: _selectedSavedReadersSessionId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Session',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: _userSessions.map((s) {
+                      return DropdownMenuItem<String>(
+                        value: s.id,
+                        child: Text(s.name, overflow: TextOverflow.ellipsis),
+                      );
+                    }).toList(),
+                    onChanged: _selectSavedReadersSession,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (_sessionSavedReaders.isEmpty)
+                  Text(
+                    'No saved readers for this session yet.',
+                    style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 168),
+                    child: SingleChildScrollView(
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: _sessionSavedReaders.map((saved) {
+                          final color = CategoryColors.forId(saved.categoryId);
+                          return InputChip(
+                            key: ValueKey(
+                              'saved_reader_chip_${saved.normalizedKey}',
+                            ),
+                            avatar: CircleAvatar(
+                              backgroundColor: color,
+                              child: Text(
+                                saved.categoryId,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            label: Text(saved.name),
+                            deleteIcon: Icon(
+                              Icons.close,
+                              size: 18,
+                              key: ValueKey(
+                                'delete_saved_reader_${saved.normalizedKey}',
+                              ),
+                            ),
+                            deleteButtonTooltipMessage: 'Remove ${saved.name}',
+                            onDeleted: () => _deleteSavedReader(saved),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
         ),
       ),
     );
@@ -915,9 +1073,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              onChanged: (value) {
-                dayConfig.maxLines = int.tryParse(value) ?? dayConfig.maxLines;
-              },
             ),
           ),
           const SizedBox(width: 12),
@@ -932,9 +1087,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              onChanged: (value) {
-                dayConfig.maxParagraphs = int.tryParse(value) ?? dayConfig.maxParagraphs;
-              },
             ),
           ),
           const SizedBox(width: 12),
@@ -949,9 +1101,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              onChanged: (value) {
-                dayConfig.maxChapters = int.tryParse(value) ?? dayConfig.maxChapters;
-              },
             ),
           ),
         ],
@@ -1062,9 +1211,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      onChanged: (value) {
-                        category.lineCount = int.tryParse(value) ?? category.lineCount;
-                      },
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -1081,10 +1227,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      onChanged: (value) {
-                        category.paragraphCount =
-                            int.tryParse(value) ?? category.paragraphCount;
-                      },
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -1101,10 +1243,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      onChanged: (value) {
-                        category.chapterCount =
-                            int.tryParse(value) ?? category.chapterCount;
-                      },
                     ),
                   ),
                 ],

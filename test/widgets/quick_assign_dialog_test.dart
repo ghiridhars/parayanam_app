@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reader_app/models/bhagavatam_schedule.dart';
 import 'package:reader_app/models/reader.dart';
 import 'package:reader_app/models/reader_category.dart';
+import 'package:reader_app/models/saved_reader.dart';
 import 'package:reader_app/models/waitlist_entry.dart';
 import 'package:reader_app/widgets/quick_assign_dialog.dart';
 
@@ -272,6 +273,113 @@ void main() {
       expect(captured!.category.id, 'B');
       expect(captured!.isSponsorAssignment, isFalse);
       expect(captured!.swappedWaitlistEntryId, 'wl-1');
+    });
+
+    testWidgets('saved reader autocomplete works on slow multi-frame click in QuickAssignDialog and stays hidden initially in EditAssignedReaderDialog', (tester) async {
+      tester.view.physicalSize = const Size(800, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final savedReaders = [
+        SavedReader(
+          name: 'Meera',
+          categoryId: 'B',
+          updatedAt: DateTime(2026, 12, 11, 8, 0),
+        ),
+      ];
+      final currentReader = Reader(
+        id: 'r-meera',
+        name: 'Meera',
+        categoryId: 'B',
+        punchInTime: DateTime(2026, 12, 11, 8, 0),
+        startLine: 1,
+        endLine: entry.slokaCount,
+        startParagraph: 1,
+        endParagraph: 1,
+        startChapter: entry.adhyayamNumber,
+        endChapter: entry.adhyayamNumber,
+        bookId: 'bhagavatam',
+        dayNumber: 1,
+        adhyayamId: entry.id,
+        skandhamName: entry.skandhamName,
+        adhyayamNumber: entry.adhyayamNumber,
+        slokaCount: entry.slokaCount,
+      );
+
+      QuickAssignResult? quickResult;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Column(
+                children: [
+                  ElevatedButton(
+                    onPressed: () async {
+                      quickResult = await showQuickAssignDialog(
+                        context,
+                        entry: entry,
+                        categories: categories,
+                        derivedCategory: categories.first,
+                        savedReaders: savedReaders,
+                      );
+                    },
+                    child: const Text('Quick'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () async {
+                      await showEditAssignedReaderDialog(
+                        context,
+                        entry: entry,
+                        currentReader: currentReader,
+                        categories: categories,
+                        savedReaders: savedReaders,
+                      );
+                    },
+                    child: const Text('Edit'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // 1. EditAssignedReaderDialog with pre-filled name does NOT pop open suggestions on open
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('saved_reader_suggestions')), findsNothing);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      // 2. QuickAssignDialog shows suggestions on typing and real slow click populates name + category
+      await tester.tap(find.text('Quick'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('quick_assign_name_field')),
+        'Me',
+      );
+      await tester.pumpAndSettle();
+
+      final option = find.byKey(const ValueKey('saved_reader_option_meera'));
+      expect(option, findsOneWidget);
+      final gesture = await tester.startGesture(tester.getCenter(option));
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(option, findsOneWidget);
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      final nameField = tester.widget<TextField>(
+        find.byKey(const Key('quick_assign_name_field')),
+      );
+      expect(nameField.controller?.text, 'Meera');
+      expect(find.byKey(const Key('saved_reader_suggestions')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('quick_assign_confirm_button')));
+      await tester.pumpAndSettle();
+      expect(quickResult?.name, 'Meera');
+      expect(quickResult?.category.id, 'B');
+      expect(tester.takeException(), isNull);
     });
   });
 }

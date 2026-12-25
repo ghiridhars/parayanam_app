@@ -5,7 +5,10 @@ import '../core/utils/validators.dart';
 import '../models/bhagavatam_schedule.dart';
 import '../models/reader.dart';
 import '../models/reader_category.dart';
+import '../models/saved_reader.dart';
 import '../models/waitlist_entry.dart';
+import 'category_chip_selector.dart';
+import 'reader_name_autocomplete_field.dart';
 
 typedef QuickAssignResult = ({String name, ReaderCategory category});
 
@@ -25,6 +28,8 @@ Future<EditAssignedReaderResult?> showEditAssignedReaderDialog(
   required Reader currentReader,
   required List<ReaderCategory> categories,
   List<WaitlistEntry> dayWaitlist = const [],
+  List<SavedReader> savedReaders = const [],
+  VoidCallback? onCarryForward,
   Color Function(String categoryId)? categoryColor,
 }) {
   if (categories.isEmpty) {
@@ -37,6 +42,8 @@ Future<EditAssignedReaderResult?> showEditAssignedReaderDialog(
       currentReader: currentReader,
       categories: categories,
       dayWaitlist: dayWaitlist,
+      savedReaders: savedReaders,
+      onCarryForward: onCarryForward,
       categoryColor: categoryColor ?? CategoryColors.forId,
     ),
   );
@@ -49,6 +56,8 @@ Future<QuickAssignResult?> showQuickAssignDialog(
   required AdhyayamEntry entry,
   required List<ReaderCategory> categories,
   required ReaderCategory? derivedCategory,
+  List<SavedReader> savedReaders = const [],
+  VoidCallback? onCarryForward,
   Color Function(String categoryId)? categoryColor,
 }) {
   if (categories.isEmpty) {
@@ -60,6 +69,8 @@ Future<QuickAssignResult?> showQuickAssignDialog(
       entry: entry,
       categories: categories,
       derivedCategory: derivedCategory,
+      savedReaders: savedReaders,
+      onCarryForward: onCarryForward,
       categoryColor: categoryColor ?? CategoryColors.forId,
     ),
   );
@@ -69,12 +80,16 @@ class _QuickAssignDialog extends StatefulWidget {
   final AdhyayamEntry entry;
   final List<ReaderCategory> categories;
   final ReaderCategory? derivedCategory;
+  final List<SavedReader> savedReaders;
+  final VoidCallback? onCarryForward;
   final Color Function(String categoryId) categoryColor;
 
   const _QuickAssignDialog({
     required this.entry,
     required this.categories,
     required this.derivedCategory,
+    required this.savedReaders,
+    required this.onCarryForward,
     required this.categoryColor,
   });
 
@@ -129,7 +144,7 @@ class _QuickAssignDialogState extends State<_QuickAssignDialog> {
           ),
           const SizedBox(height: 4),
           Text(
-            '${widget.entry.slokaCount} slokas',
+            '${widget.entry.slokaCount} slokas${widget.entry.hasTargetTime ? ' • Target ${widget.entry.targetTimeLabel}' : ''}',
             style: TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w600,
@@ -138,29 +153,32 @@ class _QuickAssignDialogState extends State<_QuickAssignDialog> {
           ),
         ],
       ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              key: const Key('quick_assign_name_field'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ReaderNameAutocompleteField(
+                fieldKey: const Key('quick_assign_name_field'),
               controller: _nameController,
+              savedReaders: widget.savedReaders,
               autofocus: true,
-              style: const TextStyle(fontSize: 18),
-              textCapitalization: TextCapitalization.words,
-              decoration: InputDecoration(
-                labelText: 'Reader Name',
-                labelStyle: const TextStyle(fontSize: 16),
-                border: const OutlineInputBorder(),
-                prefixIcon: const Icon(Icons.person),
-                errorText: _errorText,
-                errorStyle: const TextStyle(fontSize: 14),
-              ),
+              errorText: _errorText,
+              categoryColor: widget.categoryColor,
               onChanged: (_) {
                 if (_errorText != null) {
                   setState(() => _errorText = null);
                 }
+              },
+              onSavedReaderSelected: (saved) {
+                setState(() {
+                  if (widget.categories.any((c) => c.id == saved.categoryId)) {
+                    _selectedCategoryId = saved.categoryId;
+                  }
+                  _errorText = null;
+                });
               },
               onSubmitted: (_) => _confirm(),
             ),
@@ -170,36 +188,31 @@ class _QuickAssignDialogState extends State<_QuickAssignDialog> {
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: widget.categories.map((cat) {
-                final selected = _selectedCategoryId == cat.id;
-                final color = widget.categoryColor(cat.id);
-                return ChoiceChip(
-                  key: Key('quick_category_chip_${cat.id}'),
-                  selected: selected,
-                  selectedColor: color,
-                  backgroundColor: color.withValues(alpha: 0.12),
-                  materialTapTargetSize: MaterialTapTargetSize.padded,
-                  label: Text(
-                    '${cat.id} (${cat.rangeLabel})',
-                    softWrap: true,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: selected ? Colors.white : Colors.black87,
-                    ),
-                  ),
-                  onSelected: (_) =>
-                      setState(() => _selectedCategoryId = cat.id),
-                );
-              }).toList(),
+            CategoryChipSelector(
+              categories: widget.categories,
+              selectedCategoryId: _selectedCategoryId,
+              keyPrefix: 'quick_category_chip_',
+              categoryColor: widget.categoryColor,
+              materialTapTargetSize: MaterialTapTargetSize.padded,
+              onSelected: (cat) =>
+                  setState(() => _selectedCategoryId = cat.id),
             ),
-          ],
+            ],
+          ),
         ),
       ),
+      actionsOverflowButtonSpacing: 8,
       actions: [
+        if (widget.onCarryForward != null)
+          TextButton.icon(
+            key: const Key('dialog_carry_forward_button'),
+            onPressed: () {
+              Navigator.of(context).pop();
+              widget.onCarryForward!();
+            },
+            icon: const Icon(Icons.redo_rounded),
+            label: const Text('Carry Forward'),
+          ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel', style: TextStyle(fontSize: 16)),
@@ -220,6 +233,8 @@ class _EditAssignedReaderDialog extends StatefulWidget {
   final Reader currentReader;
   final List<ReaderCategory> categories;
   final List<WaitlistEntry> dayWaitlist;
+  final List<SavedReader> savedReaders;
+  final VoidCallback? onCarryForward;
   final Color Function(String categoryId) categoryColor;
 
   const _EditAssignedReaderDialog({
@@ -227,6 +242,8 @@ class _EditAssignedReaderDialog extends StatefulWidget {
     required this.currentReader,
     required this.categories,
     required this.dayWaitlist,
+    required this.savedReaders,
+    required this.onCarryForward,
     required this.categoryColor,
   });
 
@@ -306,7 +323,7 @@ class _EditAssignedReaderDialogState extends State<_EditAssignedReaderDialog> {
           ),
           const SizedBox(height: 4),
           Text(
-            '${widget.entry.fullTitle} • ${widget.entry.slokaCount} slokas',
+            '${widget.entry.fullTitle} • ${widget.entry.slokaCount} slokas${widget.entry.hasTargetTime ? ' • Target ${widget.entry.targetTimeLabel}' : ''}',
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w600,
@@ -315,25 +332,20 @@ class _EditAssignedReaderDialogState extends State<_EditAssignedReaderDialog> {
           ),
         ],
       ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              key: const Key('edit_reader_name_field'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ReaderNameAutocompleteField(
+                fieldKey: const Key('edit_reader_name_field'),
               controller: _nameController,
+              savedReaders: widget.savedReaders,
               autofocus: true,
-              style: const TextStyle(fontSize: 18),
-              textCapitalization: TextCapitalization.words,
-              decoration: InputDecoration(
-                labelText: 'Reader Name',
-                labelStyle: const TextStyle(fontSize: 16),
-                border: const OutlineInputBorder(),
-                prefixIcon: const Icon(Icons.person),
-                errorText: _errorText,
-                errorStyle: const TextStyle(fontSize: 14),
-              ),
+              errorText: _errorText,
+              categoryColor: widget.categoryColor,
               onChanged: (_) {
                 if (_errorText != null || _swappedWaitlistEntryId != null) {
                   setState(() {
@@ -341,6 +353,15 @@ class _EditAssignedReaderDialogState extends State<_EditAssignedReaderDialog> {
                     _swappedWaitlistEntryId = null;
                   });
                 }
+              },
+              onSavedReaderSelected: (saved) {
+                setState(() {
+                  if (widget.categories.any((c) => c.id == saved.categoryId)) {
+                    _selectedCategoryId = saved.categoryId;
+                  }
+                  _swappedWaitlistEntryId = null;
+                  _errorText = null;
+                });
               },
               onSubmitted: (_) => _confirm(),
             ),
@@ -350,31 +371,14 @@ class _EditAssignedReaderDialogState extends State<_EditAssignedReaderDialog> {
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: widget.categories.map((cat) {
-                final selected = _selectedCategoryId == cat.id;
-                final color = widget.categoryColor(cat.id);
-                return ChoiceChip(
-                  key: Key('quick_category_chip_${cat.id}'),
-                  selected: selected,
-                  selectedColor: color,
-                  backgroundColor: color.withValues(alpha: 0.12),
-                  materialTapTargetSize: MaterialTapTargetSize.padded,
-                  label: Text(
-                    '${cat.id} (${cat.rangeLabel})',
-                    softWrap: true,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: selected ? Colors.white : Colors.black87,
-                    ),
-                  ),
-                  onSelected: (_) =>
-                      setState(() => _selectedCategoryId = cat.id),
-                );
-              }).toList(),
+            CategoryChipSelector(
+              categories: widget.categories,
+              selectedCategoryId: _selectedCategoryId,
+              keyPrefix: 'quick_category_chip_',
+              categoryColor: widget.categoryColor,
+              materialTapTargetSize: MaterialTapTargetSize.padded,
+              onSelected: (cat) =>
+                  setState(() => _selectedCategoryId = cat.id),
             ),
             if (showSponsorToggle) ...[
               const SizedBox(height: 12),
@@ -442,13 +446,25 @@ class _EditAssignedReaderDialogState extends State<_EditAssignedReaderDialog> {
                     ),
                     onPressed: () => _selectWaitlistSwap(w),
                   );
-                }).toList(),
-              ),
+                  }).toList(),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
+      actionsOverflowButtonSpacing: 8,
       actions: [
+        if (widget.onCarryForward != null)
+          TextButton.icon(
+            key: const Key('dialog_carry_forward_button'),
+            onPressed: () {
+              Navigator.of(context).pop();
+              widget.onCarryForward!();
+            },
+            icon: const Icon(Icons.redo_rounded),
+            label: const Text('Carry Forward'),
+          ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel', style: TextStyle(fontSize: 16)),

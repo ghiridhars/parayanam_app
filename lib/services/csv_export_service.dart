@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../core/utils/app_logger.dart';
 import '../models/bhagavatam_schedule.dart';
 import '../models/book.dart';
+import '../models/carry_forward_record.dart';
 import '../models/reader.dart';
 import '../models/reader_category.dart';
 import '../models/reading_session.dart';
@@ -127,12 +128,7 @@ class CsvExportService {
 
   static String _formatDayDate(ReadingSession? session, int dayNumber) {
     if (session == null) return '';
-    final dayDate = DateTime(
-      session.startDate.year,
-      session.startDate.month,
-      session.startDate.day + (dayNumber - 1),
-    );
-    return _dateFormat.format(dayDate);
+    return _dateFormat.format(session.dateForDay(dayNumber));
   }
 
   /// Builds the default filename for a single-day CSV export.
@@ -172,6 +168,7 @@ class CsvExportService {
     required List<Reader> dayReaders,
     required List<ReaderCategory> categories,
     List<WaitlistEntry> dayWaitlist = const [],
+    List<CarryForwardRecord> carryForwards = const [],
   }) {
     final sessionName = session?.name ?? book.displayName;
     final dateStr = _formatDayDate(session, dayNumber);
@@ -181,10 +178,11 @@ class CsvExportService {
     final rows = <String>[];
 
     if (BhagavatamSchedule.isCanonicalBook(book.id)) {
-      final daySchedule = BhagavatamSchedule.getDaySchedule(
+      final daySchedule = BhagavatamSchedule.resolveEffectiveDaySchedule(
         dayNumber,
         includeMahatmyam: session?.includeMahatmyam ?? false,
         separateMahatmyamDay: session?.separateMahatmyamDay ?? false,
+        carryForwards: carryForwards,
       );
       final assignedByAdhyayamId = <String, Reader>{
         for (final reader in dayReaders)
@@ -205,6 +203,16 @@ class CsvExportService {
           matchedReaderIds.add(assignedReader.id);
         }
 
+        final adhyayamCell = StringBuffer(entry.adhyayamNumber.toString());
+        if (entry.isPartialRange) {
+          adhyayamCell.write(' (${entry.slokaRangeLabel})');
+        }
+        if (entry.isCarriedForward) {
+          adhyayamCell.write(
+            ' [From ${BhagavatamSchedule.dayLabel(entry.carriedFromDay!)}]',
+          );
+        }
+
         rows.add(
           _formatRow([
             sessionName,
@@ -213,7 +221,7 @@ class CsvExportService {
             dateStr,
             entry.orderInDay.toString(),
             entry.skandhamName,
-            entry.adhyayamNumber.toString(),
+            adhyayamCell.toString(),
             entry.slokaCount.toString(),
             adhyayamCatLabel,
             assignedReader != null ? 'Assigned' : 'Unassigned',
@@ -308,6 +316,7 @@ class CsvExportService {
     required List<Reader> dayReaders,
     required List<ReaderCategory> categories,
     List<WaitlistEntry> dayWaitlist = const [],
+    List<CarryForwardRecord> carryForwards = const [],
   }) {
     final lines = <String>[
       _formatRow(headers),
@@ -318,6 +327,7 @@ class CsvExportService {
         dayReaders: dayReaders,
         categories: categories,
         dayWaitlist: dayWaitlist,
+        carryForwards: carryForwards,
       ),
     ];
     return lines.join('\r\n');
@@ -330,6 +340,7 @@ class CsvExportService {
     required List<Reader> allReaders,
     required List<ReaderCategory> categories,
     List<WaitlistEntry> allWaitlist = const [],
+    List<CarryForwardRecord> carryForwards = const [],
   }) {
     final lines = <String>[_formatRow(headers)];
     final startDayNum = session.hasSeparateMahatmyamDay
@@ -348,6 +359,7 @@ class CsvExportService {
           dayReaders: dayReaders,
           categories: categories,
           dayWaitlist: dayWaitlist,
+          carryForwards: carryForwards,
         ),
       );
     }
@@ -397,6 +409,7 @@ class CsvExportService {
     required List<Reader> dayReaders,
     required List<ReaderCategory> categories,
     List<WaitlistEntry> dayWaitlist = const [],
+    List<CarryForwardRecord> carryForwards = const [],
   }) {
     final csv = buildDayCsv(
       book: book,
@@ -405,6 +418,7 @@ class CsvExportService {
       dayReaders: dayReaders,
       categories: categories,
       dayWaitlist: dayWaitlist,
+      carryForwards: carryForwards,
     );
     final fileName = buildDayFileName(
       book: book,
@@ -426,6 +440,7 @@ class CsvExportService {
     required List<Reader> allReaders,
     required List<ReaderCategory> categories,
     List<WaitlistEntry> allWaitlist = const [],
+    List<CarryForwardRecord> carryForwards = const [],
   }) {
     final csv = buildFullSessionCsv(
       book: book,
@@ -433,6 +448,7 @@ class CsvExportService {
       allReaders: allReaders,
       categories: categories,
       allWaitlist: allWaitlist,
+      carryForwards: carryForwards,
     );
     final fileName = buildSessionFileName(session: session);
     return _saveCsv(

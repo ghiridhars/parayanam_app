@@ -6,6 +6,7 @@ import '../core/theme/category_colors.dart';
 import '../core/utils/app_logger.dart';
 import '../models/bhagavatam_schedule.dart';
 import '../models/book.dart';
+import '../models/carry_forward_record.dart';
 import '../models/day_configuration.dart';
 import '../models/day_status.dart';
 import '../models/reader.dart';
@@ -14,6 +15,7 @@ import '../models/user_profile.dart';
 import '../models/waitlist_entry.dart';
 import '../services/csv_export_service.dart';
 import '../services/data_service.dart';
+import '../widgets/carry_forward_dialog.dart';
 import 'create_session_screen.dart';
 import 'reader_assignment_screen.dart';
 
@@ -48,6 +50,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
   List<DayConfiguration> _dayConfigs = [];
   List<Reader> _sessionReaders = [];
   List<WaitlistEntry> _sessionWaitlist = [];
+  List<CarryForwardRecord> _sessionCarryForwards = [];
   bool _isLoading = true;
 
   @override
@@ -72,6 +75,8 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
           await _dataService.loadSessionReaders(effectiveSession.id);
       final sessionWaitlist =
           await _dataService.loadSessionWaitlist(effectiveSession.id);
+      final sessionCarryForwards =
+          await _dataService.loadSessionCarryForwards(effectiveSession.id);
 
       // Ensure readersCount matches persisted session readers
       final syncedStatuses = statuses.map((status) {
@@ -98,6 +103,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
         _dayConfigs = configs;
         _sessionReaders = sessionReaders;
         _sessionWaitlist = sessionWaitlist;
+        _sessionCarryForwards = sessionCarryForwards;
         _isLoading = false;
       });
     } catch (e, stackTrace) {
@@ -124,31 +130,211 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
         );
         await _loadDayStatuses();
       } else {
-        final confirmed = await showDialog<bool>(
+        final isCanonical = BhagavatamSchedule.isCanonicalBook(widget.book.id);
+        final nextDay = isCanonical
+            ? BhagavatamSchedule.nextDayInSession(
+                dayStatus.dayNumber,
+                totalDays: widget.book.totalDays,
+                hasSeparateMahatmyamDay: _session.hasSeparateMahatmyamDay,
+              )
+            : null;
+        final nextDayDone = nextDay == null
+            ? true
+            : (_dayStatuses
+                    .where((s) => s.dayNumber == nextDay)
+                    .firstOrNull
+                    ?.isDone ??
+                false);
+        final canCarry = isCanonical && nextDay != null && !nextDayDone;
+
+        final daySchedule = isCanonical
+            ? BhagavatamSchedule.resolveEffectiveDaySchedule(
+                dayStatus.dayNumber,
+                includeMahatmyam: _session.includeMahatmyam,
+                separateMahatmyamDay: _session.separateMahatmyamDay,
+                carryForwards: _sessionCarryForwards,
+              )
+            : null;
+        final dayReaders = _sessionReaders
+            .where((r) => r.dayNumber == dayStatus.dayNumber)
+            .toList();
+        final assignedById = <String, Reader>{
+          for (final r in dayReaders)
+            if (r.adhyayamId != null) r.adhyayamId!: r,
+        };
+        final openEntries = daySchedule == null
+            ? const <AdhyayamEntry>[]
+            : daySchedule.adhyayams
+                .where((a) => !assignedById.containsKey(a.id))
+                .toList(growable: false);
+
+        // Return values: 'mark_done', 'carry_open_and_done', 'custom_carry', or null
+        final action = await showDialog<String>(
           context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Mark Day as Done?'),
-            content: Text(
-              'Mark ${BhagavatamSchedule.dayLabel(dayStatus.dayNumber)} as completed?\n\nNo further reader assignments will be allowed for this day.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(context, true),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green,
-                  foregroundColor: Colors.white,
+          builder: (dialogContext) {
+            if (canCarry && openEntries.isNotEmpty) {
+              return AlertDialog(
+                title: Text(
+                  'Unassigned Adhyayams on ${BhagavatamSchedule.dayLabel(dayStatus.dayNumber)}',
                 ),
-                child: const Text('Mark as Done'),
+                content: Text(
+                  '${openEntries.length} Adhyayam${openEntries.length == 1 ? '' : 's'} are still open on ${BhagavatamSchedule.dayLabel(dayStatus.dayNumber)}.\n\n'
+                  'Would you like to carry unfinished reading forward to ${BhagavatamSchedule.dayLabel(nextDay)} before marking this day as done?',
+                ),
+                actionsOverflowButtonSpacing: 8,
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('Cancel'),
+                  ),
+                  TextButton(
+                    key: const Key('mark_done_anyway_button'),
+                    onPressed: () => Navigator.pop(dialogContext, 'mark_done'),
+                    child: const Text('Mark Done Anyway'),
+                  ),
+                  OutlinedButton(
+                    key: const Key('custom_carry_before_done_button'),
+                    onPressed: () =>
+                        Navigator.pop(dialogContext, 'custom_carry'),
+                    child: const Text('Select Chapters / Slokas...'),
+                  ),
+                  ElevatedButton(
+                    key: const Key('carry_open_and_mark_done_button'),
+                    onPressed: () =>
+                        Navigator.pop(dialogContext, 'carry_open_and_done'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.deepOrange.shade700,
+                      foregroundColor: Colors.white,
+                    ),
+                    child: Text(
+                      'Carry Forward Open (${openEntries.length}) & Mark Done',
+                    ),
+                  ),
+                ],
+              );
+            }
+
+            return AlertDialog(
+              title: const Text('Mark Day as Done?'),
+              content: Text(
+                'Mark ${BhagavatamSchedule.dayLabel(dayStatus.dayNumber)} as completed?\n\nNo further reader assignments will be allowed for this day.',
               ),
-            ],
-          ),
+              actionsOverflowButtonSpacing: 8,
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel'),
+                ),
+                if (canCarry &&
+                    daySchedule != null &&
+                    daySchedule.adhyayams.isNotEmpty)
+                  OutlinedButton(
+                    key: const Key('custom_carry_before_done_button'),
+                    onPressed: () =>
+                        Navigator.pop(dialogContext, 'custom_carry'),
+                    child: const Text('Carry Forward Unfinished...'),
+                  ),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(dialogContext, 'mark_done'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.green,
+                    foregroundColor: Colors.white,
+                  ),
+                  child: const Text('Mark as Done'),
+                ),
+              ],
+            );
+          },
         );
 
-        if (confirmed == true) {
+        if (action == null || !mounted) return;
+
+        if (action == 'carry_open_and_done' && canCarry) {
+          _session = await _dataService.applyCarryForward(
+            session: _session,
+            fromDay: dayStatus.dayNumber,
+            toDay: nextDay,
+            wholeEntries: openEntries,
+            totalDays: widget.book.totalDays,
+          );
+          final latestStatuses = await _dataService.loadDayStatuses(
+            _session.id,
+            widget.book.totalDays,
+            includeMahatmyamDay: _session.hasSeparateMahatmyamDay,
+          );
+          final marked = latestStatuses
+              .map(
+                (s) => s.dayNumber == dayStatus.dayNumber
+                    ? s.copyWith(isDone: true)
+                    : s,
+              )
+              .toList();
+          await _dataService.saveDayStatuses(_session.id, marked);
+          await _loadDayStatuses();
+          if (!mounted) return;
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Carried forward ${openEntries.length} open Adhyayam${openEntries.length == 1 ? '' : 's'} to ${BhagavatamSchedule.dayLabel(nextDay)} and marked ${BhagavatamSchedule.dayLabel(dayStatus.dayNumber)} done',
+                ),
+                backgroundColor: Colors.green,
+              ),
+            );
+          return;
+        }
+
+        if (action == 'custom_carry' && canCarry && daySchedule != null) {
+          final cfResult = await showCarryForwardDialog(
+            context,
+            fromDay: dayStatus.dayNumber,
+            toDay: nextDay,
+            activeEntries: daySchedule.adhyayams,
+            assignedByAdhyayamId: assignedById,
+            initialSelectedIds: openEntries.map((e) => e.id).toSet(),
+          );
+          if (cfResult == null || !mounted) return;
+          _session = await _dataService.applyCarryForward(
+            session: _session,
+            fromDay: dayStatus.dayNumber,
+            toDay: nextDay,
+            wholeEntries: cfResult.wholeEntries,
+            partialEntry: cfResult.partialEntry,
+            lastCompletedSlokaOnFromDay: cfResult.lastCompletedSloka,
+            totalDays: widget.book.totalDays,
+          );
+          final latestStatuses = await _dataService.loadDayStatuses(
+            _session.id,
+            widget.book.totalDays,
+            includeMahatmyamDay: _session.hasSeparateMahatmyamDay,
+          );
+          final marked = latestStatuses
+              .map(
+                (s) => s.dayNumber == dayStatus.dayNumber
+                    ? s.copyWith(isDone: true)
+                    : s,
+              )
+              .toList();
+          await _dataService.saveDayStatuses(_session.id, marked);
+          await _loadDayStatuses();
+          if (!mounted) return;
+          final movedCount = cfResult.wholeEntries.length +
+              (cfResult.partialEntry != null ? 1 : 0);
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Carried forward $movedCount item${movedCount == 1 ? '' : 's'} to ${BhagavatamSchedule.dayLabel(nextDay)} and marked ${BhagavatamSchedule.dayLabel(dayStatus.dayNumber)} done',
+                ),
+                backgroundColor: Colors.green,
+              ),
+            );
+          return;
+        }
+
+        if (action == 'mark_done') {
           final updated = dayStatus.copyWith(isDone: true);
           await _dataService.saveDayStatuses(
             _session.id,
@@ -159,7 +345,9 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Day ${dayStatus.dayNumber} marked as done'),
+              content: Text(
+                '${BhagavatamSchedule.dayLabel(dayStatus.dayNumber)} marked as done',
+              ),
               backgroundColor: Colors.green,
             ),
           );
@@ -202,6 +390,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
         dayReaders: dayReaders,
         categories: categories,
         dayWaitlist: dayWaitlist,
+        carryForwards: _sessionCarryForwards,
       );
 
       if (!mounted || !result.didExport) return;
@@ -239,6 +428,7 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
         allReaders: _sessionReaders,
         categories: categories,
         allWaitlist: _sessionWaitlist,
+        carryForwards: _sessionCarryForwards,
       );
 
       if (!mounted || !result.didExport) return;
@@ -303,210 +493,14 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (sheetContext) {
-        String query = '';
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            final q = query.trim().toLowerCase();
-            final matchedReaders = q.isEmpty
-                ? _sessionReaders
-                : _sessionReaders.where((r) {
-                    return r.name.toLowerCase().contains(q) ||
-                        r.adhyayamLabel.toLowerCase().contains(q) ||
-                        BhagavatamSchedule.dayLabel(r.dayNumber)
-                            .toLowerCase()
-                            .contains(q);
-                  }).toList();
-            final matchedWaitlist = q.isEmpty
-                ? _sessionWaitlist
-                : _sessionWaitlist.where((w) {
-                    return w.name.toLowerCase().contains(q) ||
-                        BhagavatamSchedule.dayLabel(w.dayNumber)
-                            .toLowerCase()
-                            .contains(q);
-                  }).toList();
-
-            return Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-              ),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.8,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
-                      child: Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              'Find Reader Across Session',
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close),
-                            tooltip: 'Close',
-                            onPressed: () => Navigator.of(sheetContext).pop(),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                      child: TextField(
-                        key: const Key('session_search_field'),
-                        autofocus: true,
-                        decoration: InputDecoration(
-                          hintText: 'Search by reader name or chapter...',
-                          prefixIcon: const Icon(Icons.search),
-                          suffixIcon: query.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.clear),
-                                  onPressed: () =>
-                                      setSheetState(() => query = ''),
-                                )
-                              : null,
-                          border: const OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        onChanged: (val) => setSheetState(() => query = val),
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    Flexible(
-                      child: matchedReaders.isEmpty && matchedWaitlist.isEmpty
-                          ? const Padding(
-                              padding: EdgeInsets.all(24),
-                              child: Text(
-                                'No matching readers found in this session.',
-                                style: TextStyle(fontSize: 16),
-                              ),
-                            )
-                          : ListView(
-                              shrinkWrap: true,
-                              padding: const EdgeInsets.all(12),
-                              children: [
-                                if (matchedReaders.isNotEmpty) ...[
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                      vertical: 4,
-                                    ),
-                                    child: Text(
-                                      'Assigned (${matchedReaders.length})',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.grey.shade700,
-                                      ),
-                                    ),
-                                  ),
-                                  ...matchedReaders.map((r) {
-                                    final dayText =
-                                        BhagavatamSchedule.dayLabel(r.dayNumber);
-                                    return Card(
-                                      child: ListTile(
-                                        leading: CircleAvatar(
-                                          backgroundColor: r.isSponsorAssignment
-                                              ? Colors.amber.shade800
-                                              : CategoryColors.forId(
-                                                  r.categoryId,
-                                                ),
-                                          child: Text(
-                                            r.categoryId,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ),
-                                        title: Text(
-                                          r.name,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                        subtitle: Text(
-                                          '$dayText • ${r.adhyayamLabel} (${r.effectiveLines} slokas)',
-                                        ),
-                                        trailing: const Icon(
-                                          Icons.arrow_forward_ios,
-                                          size: 16,
-                                        ),
-                                        onTap: () {
-                                          Navigator.of(sheetContext).pop();
-                                          _openDay(r.dayNumber);
-                                        },
-                                      ),
-                                    );
-                                  }),
-                                ],
-                                if (matchedWaitlist.isNotEmpty) ...[
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      4,
-                                      10,
-                                      4,
-                                      4,
-                                    ),
-                                    child: Text(
-                                      'Waitlisted (${matchedWaitlist.length})',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.deepPurple.shade700,
-                                      ),
-                                    ),
-                                  ),
-                                  ...matchedWaitlist.map((w) {
-                                    final dayText =
-                                        BhagavatamSchedule.dayLabel(w.dayNumber);
-                                    return Card(
-                                      child: ListTile(
-                                        leading: const CircleAvatar(
-                                          backgroundColor: Colors.deepPurple,
-                                          child: Icon(
-                                            Icons.hourglass_top,
-                                            color: Colors.white,
-                                            size: 18,
-                                          ),
-                                        ),
-                                        title: Text(
-                                          w.name,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                        subtitle: Text(
-                                          '$dayText • Waitlisted${w.preferredCategoryId != null ? ' (Prefers ${w.preferredCategoryId})' : ''}',
-                                        ),
-                                        trailing: const Icon(
-                                          Icons.arrow_forward_ios,
-                                          size: 16,
-                                        ),
-                                        onTap: () {
-                                          Navigator.of(sheetContext).pop();
-                                          _openDay(w.dayNumber);
-                                        },
-                                      ),
-                                    );
-                                  }),
-                                ],
-                              ],
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+      builder: (sheetContext) => _SessionReaderSearchSheet(
+        sessionReaders: _sessionReaders,
+        sessionWaitlist: _sessionWaitlist,
+        onSelectDay: (dayNumber) {
+          Navigator.of(sheetContext).pop();
+          _openDay(dayNumber);
+        },
+      ),
     );
   }
 
@@ -521,9 +515,10 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
     final sessionColor = CategoryColors.parseHex(_session.colorCode);
     final isCanonicalBook = BhagavatamSchedule.isCanonicalBook(widget.book.id);
     final schedule = isCanonicalBook
-        ? BhagavatamSchedule.getSchedule(
+        ? BhagavatamSchedule.resolveEffectiveSchedule(
             includeMahatmyam: _session.includeMahatmyam,
             separateMahatmyamDay: _session.separateMahatmyamDay,
+            carryForwards: _sessionCarryForwards,
           )
         : const <SaptahamDaySchedule>[];
     final scheduleByDay = {for (final d in schedule) d.dayNumber: d};
@@ -852,6 +847,38 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
                                                   ),
                                                 ),
                                               ),
+                                            if (_sessionReaders
+                                                .where(
+                                                  (r) =>
+                                                      r.dayNumber ==
+                                                          dayStatus.dayNumber &&
+                                                      r.isSponsorAssignment,
+                                                )
+                                                .isNotEmpty)
+                                              Container(
+                                                key: ValueKey(
+                                                  'day_sponsor_badge_${dayStatus.dayNumber}',
+                                                ),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 8,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.amber.shade100,
+                                                  borderRadius:
+                                                      BorderRadius.circular(10),
+                                                ),
+                                                child: Text(
+                                                  '★ ${_sessionReaders.where((r) => r.dayNumber == dayStatus.dayNumber && r.isSponsorAssignment).length} sponsor',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.bold,
+                                                    color:
+                                                        Colors.amber.shade900,
+                                                  ),
+                                                ),
+                                              ),
                                           ],
                                         ),
                                         if (daySchedule != null) ...[
@@ -878,6 +905,28 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
                                             style:
                                                 const TextStyle(fontSize: 12),
                                           ),
+                                          if (daySchedule.carriedInCount > 0 ||
+                                              daySchedule.carriedOutRecords
+                                                  .isNotEmpty) ...[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              [
+                                                if (daySchedule.carriedInCount >
+                                                    0)
+                                                  '↪ ${daySchedule.carriedInCount} carried in',
+                                                if (daySchedule
+                                                    .carriedOutRecords
+                                                    .isNotEmpty)
+                                                  '${daySchedule.carriedOutRecords.length} carried forward',
+                                              ].join(' • '),
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color:
+                                                    Colors.deepOrange.shade800,
+                                              ),
+                                            ),
+                                          ],
                                           const SizedBox(height: 4),
                                           LinearProgressIndicator(
                                             value: daySchedule.totalAdhyayams >
@@ -993,6 +1042,228 @@ class _DayPlanningScreenState extends State<DayPlanningScreen> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SessionReaderSearchSheet extends StatefulWidget {
+  final List<Reader> sessionReaders;
+  final List<WaitlistEntry> sessionWaitlist;
+  final ValueChanged<int> onSelectDay;
+
+  const _SessionReaderSearchSheet({
+    required this.sessionReaders,
+    required this.sessionWaitlist,
+    required this.onSelectDay,
+  });
+
+  @override
+  State<_SessionReaderSearchSheet> createState() =>
+      _SessionReaderSearchSheetState();
+}
+
+class _SessionReaderSearchSheetState extends State<_SessionReaderSearchSheet> {
+  final TextEditingController _controller = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _clearSearch() {
+    _controller.clear();
+    setState(() => _query = '');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _query.trim().toLowerCase();
+    final matchedReaders = q.isEmpty
+        ? widget.sessionReaders
+        : widget.sessionReaders.where((r) {
+            return r.name.toLowerCase().contains(q) ||
+                r.adhyayamLabel.toLowerCase().contains(q) ||
+                BhagavatamSchedule.dayLabel(r.dayNumber)
+                    .toLowerCase()
+                    .contains(q);
+          }).toList();
+    final matchedWaitlist = q.isEmpty
+        ? widget.sessionWaitlist
+        : widget.sessionWaitlist.where((w) {
+            return w.name.toLowerCase().contains(q) ||
+                BhagavatamSchedule.dayLabel(w.dayNumber)
+                    .toLowerCase()
+                    .contains(q);
+          }).toList();
+
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.viewInsetsOf(context).bottom,
+      ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Find Reader Across Session',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: TextField(
+                key: const Key('session_search_field'),
+                controller: _controller,
+                autofocus: true,
+                decoration: InputDecoration(
+                  hintText: 'Search by reader name or chapter...',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _query.isNotEmpty
+                      ? IconButton(
+                          key: const Key('session_search_clear_button'),
+                          icon: const Icon(Icons.clear),
+                          tooltip: 'Clear search',
+                          onPressed: _clearSearch,
+                        )
+                      : null,
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+                onChanged: (val) => setState(() => _query = val),
+              ),
+            ),
+            const Divider(height: 1),
+            Flexible(
+              child: matchedReaders.isEmpty && matchedWaitlist.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'No matching readers found in this session.',
+                        style: TextStyle(fontSize: 16),
+                      ),
+                    )
+                  : ListView(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.all(12),
+                      children: [
+                        if (matchedReaders.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 4,
+                            ),
+                            child: Text(
+                              'Assigned (${matchedReaders.length})',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.grey.shade700,
+                              ),
+                            ),
+                          ),
+                          ...matchedReaders.map((r) {
+                            final dayText =
+                                BhagavatamSchedule.dayLabel(r.dayNumber);
+                            return Card(
+                              child: ListTile(
+                                leading: CircleAvatar(
+                                  backgroundColor: r.isSponsorAssignment
+                                      ? Colors.amber.shade800
+                                      : CategoryColors.forId(r.categoryId),
+                                  child: Text(
+                                    r.categoryId,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                                title: Text(
+                                  r.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '$dayText • ${r.adhyayamLabel} (${r.effectiveLines} slokas)',
+                                ),
+                                trailing: const Icon(
+                                  Icons.arrow_forward_ios,
+                                  size: 16,
+                                ),
+                                onTap: () => widget.onSelectDay(r.dayNumber),
+                              ),
+                            );
+                          }),
+                        ],
+                        if (matchedWaitlist.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(4, 10, 4, 4),
+                            child: Text(
+                              'Waitlisted (${matchedWaitlist.length})',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.deepPurple.shade700,
+                              ),
+                            ),
+                          ),
+                          ...matchedWaitlist.map((w) {
+                            final dayText =
+                                BhagavatamSchedule.dayLabel(w.dayNumber);
+                            return Card(
+                              child: ListTile(
+                                leading: const CircleAvatar(
+                                  backgroundColor: Colors.deepPurple,
+                                  child: Icon(
+                                    Icons.hourglass_top,
+                                    color: Colors.white,
+                                    size: 18,
+                                  ),
+                                ),
+                                title: Text(
+                                  w.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '$dayText • Waitlisted${w.preferredCategoryId != null ? ' (Prefers ${w.preferredCategoryId})' : ''}',
+                                ),
+                                trailing: const Icon(
+                                  Icons.arrow_forward_ios,
+                                  size: 16,
+                                ),
+                                onTap: () => widget.onSelectDay(w.dayNumber),
+                              ),
+                            );
+                          }),
+                        ],
+                      ],
+                    ),
+            ),
+          ],
         ),
       ),
     );

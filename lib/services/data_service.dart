@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/bhagavatam_schedule.dart';
+import '../models/carry_forward_record.dart';
 import '../models/reader_category.dart';
 import '../models/reader.dart';
+import '../models/saved_reader.dart';
 import '../models/user_profile.dart';
 import '../models/day_configuration.dart';
 import '../models/reading_session.dart';
@@ -10,35 +13,9 @@ import '../models/waitlist_entry.dart';
 import '../core/constants/storage_keys.dart';
 import '../core/utils/app_logger.dart';
 import '../core/errors/exceptions.dart';
-import 'repositories/auth_service.dart';
 
 class DataService {
-  final AuthService _authService = AuthService();
-
-  // User Authentication Methods (delegated to AuthService)
-  Future<bool> registerUser(String name, String email, String password) async {
-    try {
-      await _authService.registerUser(email, name, password);
-      return true;
-    } on AuthenticationException {
-      return false; // User already exists
-    }
-  }
-
-  Future<UserProfile?> loginUser(String email, String password) async {
-    try {
-      final user = await _authService.loginUser(email, password);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(StorageKeys.currentUserEmail, user.email);
-      return user;
-    } on AppException {
-      return null;
-    } catch (e, stackTrace) {
-      AppLogger.error('Failed to login user', e, stackTrace);
-      return null;
-    }
-  }
-
+  // User Profile Methods
   Future<String?> getCurrentUserEmail() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -67,18 +44,6 @@ class DataService {
     } catch (e, stackTrace) {
       AppLogger.error('Failed to get current user profile', e, stackTrace);
       return null;
-    }
-  }
-
-  Future<void> logoutUser() async {
-    try {
-      final email = await getCurrentUserEmail();
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(StorageKeys.currentUserEmail);
-      AppLogger.info('User logged out', email);
-    } catch (e, stackTrace) {
-      AppLogger.error('Failed to logout user', e, stackTrace);
-      rethrow;
     }
   }
 
@@ -690,17 +655,6 @@ class DataService {
     }
   }
 
-  // Get current day for a book
-  Future<int> getCurrentDay(String bookId) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      return prefs.getInt(StorageKeys.currentDay(bookId)) ?? 1;
-    } catch (e, stackTrace) {
-      AppLogger.error('Failed to get current day', e, stackTrace);
-      return 1;
-    }
-  }
-
   // Set current day for a book
   Future<void> setCurrentDay(String bookId, int dayNumber) async {
     try {
@@ -710,32 +664,6 @@ class DataService {
       AppLogger.error('Failed to set current day', e, stackTrace);
       throw StorageException('Failed to set current day', originalError: e);
     }
-  }
-
-  // Get total lines used for a specific day
-  Future<int> getTotalLinesForDay(String bookId, int dayNumber) async {
-    final readers = await loadReaders(bookId);
-    int totalLines = 0;
-    for (final reader in readers.where((r) => r.dayNumber == dayNumber)) {
-      totalLines += reader.totalLines;
-    }
-    return totalLines;
-  }
-
-  // Check if can add more readers for current day
-  Future<bool> canAddReaderForDay(
-    String bookId,
-    int dayNumber,
-    int linesToAdd, {
-    int totalDays = 7,
-  }) async {
-    final dayConfigs = await loadDayConfigurations(bookId, totalDays);
-    if (dayNumber < 1 || dayNumber > dayConfigs.length) return false;
-
-    final dayConfig = dayConfigs[dayNumber - 1];
-    final totalLinesForDay = await getTotalLinesForDay(bookId, dayNumber);
-
-    return (totalLinesForDay + linesToAdd) <= dayConfig.maxLines;
   }
 
   // Reading Session Methods (User-scoped)
@@ -868,6 +796,8 @@ class DataService {
       await prefs.remove(StorageKeys.dayStatuses(sessionId));
       await prefs.remove(StorageKeys.sessionReaders(sessionId));
       await prefs.remove(StorageKeys.sessionWaitlist(sessionId));
+      await prefs.remove(StorageKeys.sessionSavedReaders(sessionId));
+      await prefs.remove(StorageKeys.sessionCarryForwards(sessionId));
     } catch (e, stackTrace) {
       AppLogger.error('Failed to delete reading session', e, stackTrace);
       throw StorageException('Failed to delete reading session', originalError: e);
@@ -923,5 +853,353 @@ class DataService {
       AppLogger.error('Failed to load day statuses', e, stackTrace);
       return buildDefaults();
     }
+  }
+
+  // === Saved Readers (Session-Scoped Autocomplete Directory) ===
+
+  String _savedReadersKey({String? sessionId, required String bookId}) =>
+      sessionId != null
+          ? StorageKeys.sessionSavedReaders(sessionId)
+          : StorageKeys.bookSavedReaders(bookId);
+
+  static bool _isDefaultSponsorPlaceholder(String name) =>
+      name.trim().toLowerCase() == 'sponsor';
+
+  /// Loads saved readers for autocomplete (`sessionId` scope, or `bookId` when
+  /// running outside a session). On first load for an existing session whose
+  /// directory has never been initialized, backfills once from existing
+  /// non-sponsor session readers and persists immediately so later deletions
+  /// stay deleted.
+  Future<List<SavedReader>> loadSavedReaders({
+    String? sessionId,
+    required String bookId,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _savedReadersKey(sessionId: sessionId, bookId: bookId);
+      final raw = prefs.getString(key);
+
+      if (raw == null) {
+        if (sessionId == null) return [];
+        final existingReaders = await loadSessionReaders(sessionId);
+        final byKey = <String, SavedReader>{};
+        for (final r in existingReaders) {
+          if (r.isSponsorAssignment || _isDefaultSponsorPlaceholder(r.name)) {
+            continue;
+          }
+          final trimmed = r.name.trim();
+          if (trimmed.isEmpty) continue;
+          final norm = trimmed.toLowerCase();
+          final prev = byKey[norm];
+          if (prev == null || r.punchInTime.isAfter(prev.updatedAt)) {
+            byKey[norm] = SavedReader(
+              name: trimmed,
+              categoryId: r.categoryId,
+              updatedAt: r.punchInTime,
+            );
+          }
+        }
+        final seeded = byKey.values.toList()
+          ..sort((a, b) => a.normalizedKey.compareTo(b.normalizedKey));
+        await saveSavedReaders(
+          sessionId: sessionId,
+          bookId: bookId,
+          readers: seeded,
+        );
+        return seeded;
+      }
+
+      final List<dynamic> decoded = jsonDecode(raw);
+      final list = decoded
+          .map((e) => SavedReader.fromJson(e as Map<String, dynamic>))
+          .toList()
+        ..sort((a, b) => a.normalizedKey.compareTo(b.normalizedKey));
+      return list;
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to load saved readers', e, stackTrace);
+      return [];
+    }
+  }
+
+  Future<void> saveSavedReaders({
+    String? sessionId,
+    required String bookId,
+    required List<SavedReader> readers,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _savedReadersKey(sessionId: sessionId, bookId: bookId);
+      await prefs.setString(
+        key,
+        jsonEncode(readers.map((r) => r.toJson()).toList()),
+      );
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to save saved readers', e, stackTrace);
+      throw StorageException('Failed to save saved readers', originalError: e);
+    }
+  }
+
+  /// Auto-saves or updates a reader's name & category for type-ahead suggestions.
+  Future<List<SavedReader>> upsertSavedReader({
+    String? sessionId,
+    required String bookId,
+    required String name,
+    required String categoryId,
+  }) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || _isDefaultSponsorPlaceholder(trimmed)) {
+      return loadSavedReaders(sessionId: sessionId, bookId: bookId);
+    }
+    final list = await loadSavedReaders(sessionId: sessionId, bookId: bookId);
+    final norm = trimmed.toLowerCase();
+    final updated = SavedReader(
+      name: trimmed,
+      categoryId: categoryId,
+      updatedAt: DateTime.now(),
+    );
+    final idx = list.indexWhere((r) => r.normalizedKey == norm);
+    if (idx != -1) {
+      list[idx] = updated;
+    } else {
+      list.add(updated);
+    }
+    list.sort((a, b) => a.normalizedKey.compareTo(b.normalizedKey));
+    await saveSavedReaders(sessionId: sessionId, bookId: bookId, readers: list);
+    return list;
+  }
+
+  Future<List<SavedReader>> deleteSavedReader({
+    String? sessionId,
+    required String bookId,
+    required String name,
+  }) async {
+    final norm = name.trim().toLowerCase();
+    final list = await loadSavedReaders(sessionId: sessionId, bookId: bookId);
+    list.removeWhere((r) => r.normalizedKey == norm);
+    await saveSavedReaders(sessionId: sessionId, bookId: bookId, readers: list);
+    return list;
+  }
+
+  Future<void> clearSavedReaders({
+    String? sessionId,
+    required String bookId,
+  }) async {
+    await saveSavedReaders(
+      sessionId: sessionId,
+      bookId: bookId,
+      readers: const [],
+    );
+  }
+
+  // === End-of-Day Carry Forward (Whole Adhyayams & Partial Sloka Splits) ===
+
+  Future<List<CarryForwardRecord>> loadSessionCarryForwards(
+    String sessionId,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(StorageKeys.sessionCarryForwards(sessionId));
+      if (raw == null) return [];
+      final List<dynamic> decoded = jsonDecode(raw);
+      return decoded
+          .map((e) => CarryForwardRecord.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to load session carry-forwards', e, stackTrace);
+      return [];
+    }
+  }
+
+  Future<void> saveSessionCarryForwards(
+    String sessionId,
+    List<CarryForwardRecord> records,
+  ) async {
+    try {
+      AppLogger.data(
+        'Saving',
+        'session carry-forwards',
+        '$sessionId (${records.length})',
+      );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        StorageKeys.sessionCarryForwards(sessionId),
+        jsonEncode(records.map((r) => r.toJson()).toList()),
+      );
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to save session carry-forwards', e, stackTrace);
+      throw StorageException(
+        'Failed to save carry-forwards',
+        originalError: e,
+      );
+    }
+  }
+
+  /// Carries forward [wholeEntries] and/or the remaining slokas of [partialEntry]
+  /// (after [lastCompletedSlokaOnFromDay]) from [fromDay] to [toDay] atomically.
+  Future<ReadingSession> applyCarryForward({
+    required ReadingSession session,
+    required int fromDay,
+    required int toDay,
+    List<AdhyayamEntry> wholeEntries = const [],
+    AdhyayamEntry? partialEntry,
+    int? lastCompletedSlokaOnFromDay,
+    required int totalDays,
+  }) async {
+    if (wholeEntries.isEmpty && partialEntry == null) {
+      throw ValidationException('Select at least one Adhyayam to carry forward.');
+    }
+
+    final statuses = await loadDayStatuses(
+      session.id,
+      totalDays,
+      includeMahatmyamDay: session.hasSeparateMahatmyamDay,
+    );
+    final toDayDone = statuses
+            .where((s) => s.dayNumber == toDay)
+            .firstOrNull
+            ?.isDone ??
+        false;
+    if (toDayDone) {
+      throw ValidationException(
+        '${BhagavatamSchedule.dayLabel(toDay)} is already marked as completed. Re-open it in Day Planning before carrying forward.',
+      );
+    }
+
+    if (partialEntry != null) {
+      if (lastCompletedSlokaOnFromDay == null ||
+          lastCompletedSlokaOnFromDay < partialEntry.startSloka ||
+          lastCompletedSlokaOnFromDay >= partialEntry.endSloka) {
+        throw ValidationException(
+          'Last completed sloka must be between ${partialEntry.startSloka} and ${partialEntry.endSloka - 1}.',
+        );
+      }
+    }
+
+    final readers = await loadSessionReaders(session.id);
+    final records = await loadSessionCarryForwards(session.id);
+    final now = DateTime.now();
+
+    if (partialEntry != null) {
+      final lastDone = lastCompletedSlokaOnFromDay!;
+      final nextStart = lastDone + 1;
+      final nextEnd = partialEntry.endSloka;
+      final splitId =
+          '${partialEntry.effectiveBaseId}__d${toDay}_${nextStart}_$nextEnd';
+
+      final readerIdx = readers.indexWhere(
+        (r) => r.dayNumber == fromDay && r.adhyayamId == partialEntry.id,
+      );
+      if (readerIdx != -1) {
+        final existing = readers[readerIdx];
+        final keptCount = lastDone - partialEntry.startSloka + 1;
+        readers[readerIdx] = existing.copyWith(
+          startLine: partialEntry.startSloka,
+          endLine: lastDone,
+          slokaCount: keptCount,
+          isPartialAdhyayam: true,
+        );
+      }
+
+      records.add(
+        CarryForwardRecord(
+          id: splitId,
+          sourceSlotId: partialEntry.id,
+          baseAdhyayamId: partialEntry.effectiveBaseId,
+          fromDay: fromDay,
+          toDay: toDay,
+          startSloka: nextStart,
+          endSloka: nextEnd,
+          canonicalSlokaCount: partialEntry.effectiveCanonicalSlokas,
+          createdAt: now,
+        ),
+      );
+    }
+
+    final filteredWhole = partialEntry == null
+        ? wholeEntries
+        : wholeEntries.where((e) => e.id != partialEntry.id).toList();
+
+    for (final entry in filteredWhole) {
+      final slotId = entry.isPartialRange
+          ? '${entry.effectiveBaseId}__d${toDay}_${entry.startSloka}_${entry.endSloka}'
+          : '${entry.effectiveBaseId}__d$toDay';
+
+      readers.removeWhere(
+        (r) => r.dayNumber == fromDay && r.adhyayamId == entry.id,
+      );
+
+      records.add(
+        CarryForwardRecord(
+          id: slotId,
+          sourceSlotId: entry.id,
+          baseAdhyayamId: entry.effectiveBaseId,
+          fromDay: fromDay,
+          toDay: toDay,
+          startSloka: entry.startSloka,
+          endSloka: entry.endSloka,
+          canonicalSlokaCount: entry.effectiveCanonicalSlokas,
+          createdAt: now,
+        ),
+      );
+    }
+
+    await saveSessionCarryForwards(session.id, records);
+    await saveSessionReaders(session.id, readers);
+    return _syncSessionReaderMetadata(session, readers, totalDays);
+  }
+
+  /// Reverses a single [CarryForwardRecord] (removing any assignment on `toDay`
+  /// and restoring trimmed `fromDay` reader sloka counts for partial splits).
+  Future<ReadingSession> undoCarryForward({
+    required ReadingSession session,
+    required String carryForwardId,
+    int? fromDay,
+    required int totalDays,
+  }) async {
+    final records = await loadSessionCarryForwards(session.id);
+    final idx = records.indexWhere(
+      (r) =>
+          r.id == carryForwardId && (fromDay == null || r.fromDay == fromDay),
+    );
+    if (idx == -1) return session;
+    final record = records[idx];
+
+    final hasChained = records.any(
+      (r) => r.fromDay == record.toDay && r.sourceSlotId == record.id,
+    );
+    if (hasChained) {
+      throw ValidationException(
+        'This item was carried forward again from ${BhagavatamSchedule.dayLabel(record.toDay)}. Undo that carry-forward first.',
+      );
+    }
+
+    final readers = await loadSessionReaders(session.id);
+    readers.removeWhere(
+      (r) => r.dayNumber == record.toDay && r.adhyayamId == record.id,
+    );
+
+    if (record.isPartial) {
+      final fromIdx = readers.indexWhere(
+        (r) =>
+            r.dayNumber == record.fromDay &&
+            r.adhyayamId == record.sourceSlotId,
+      );
+      if (fromIdx != -1) {
+        final r = readers[fromIdx];
+        final restoredEnd = record.endSloka;
+        final restoredCount = restoredEnd - r.startLine + 1;
+        readers[fromIdx] = r.copyWith(
+          endLine: restoredEnd,
+          slokaCount: restoredCount,
+          isPartialAdhyayam:
+              r.startLine > 1 || restoredEnd < record.canonicalSlokaCount,
+        );
+      }
+    }
+
+    records.removeAt(idx);
+    await saveSessionCarryForwards(session.id, records);
+    await saveSessionReaders(session.id, readers);
+    return _syncSessionReaderMetadata(session, readers, totalDays);
   }
 }

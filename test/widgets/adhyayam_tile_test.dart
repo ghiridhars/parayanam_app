@@ -5,6 +5,7 @@ import 'package:reader_app/models/bhagavatam_schedule.dart';
 import 'package:reader_app/models/reader.dart';
 import 'package:reader_app/models/reader_category.dart';
 import 'package:reader_app/widgets/adhyayam_tile.dart';
+import 'package:reader_app/widgets/timeline_ruler_rail.dart';
 
 void main() {
   final entry = BhagavatamSchedule.getDaySchedule(1)
@@ -42,6 +43,10 @@ void main() {
     double textScale = 1.0,
     VoidCallback? onTap,
     VoidCallback? onEdit,
+    TimelineRulerSlot? timelineRuler,
+    bool rulerConnectTop = false,
+    bool rulerConnectBottom = false,
+    bool rulerShowBandFallback = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -68,6 +73,10 @@ void main() {
               onTap: onTap,
               onEdit: onEdit,
               onDelete: reader == null ? null : () {},
+              timelineRuler: timelineRuler,
+              rulerConnectTop: rulerConnectTop,
+              rulerConnectBottom: rulerConnectBottom,
+              rulerShowBandFallback: rulerShowBandFallback,
             ),
           ),
         ),
@@ -199,6 +208,112 @@ void main() {
         onEdit: () {},
       );
       expect(find.byTooltip('Edit reader'), findsNothing);
+    });
+
+    testWidgets('omits inline Target Time badge and renders rightmost TimelineRulerRail without overflow at 320x640 @ 1.5x', (tester) async {
+      final day1 = BhagavatamSchedule.getDaySchedule(1);
+      final slots = day1.buildTimelineRulerSlots();
+
+      // 1. Milestone entry (s1_ch9 = 7 AM + Important "Bheeshma Stuthi"): no inline Target: badge, ruler strictly to the right of Card
+      final milestone = day1.adhyayams.firstWhere((e) => e.id == 's1_ch9');
+      await pumpTile(
+        tester,
+        customEntry: milestone,
+        timelineRuler: slots['s1_ch9'],
+        rulerConnectTop: true,
+        rulerConnectBottom: true,
+        size: const Size(320, 640),
+        textScale: 1.5,
+      );
+      expect(find.textContaining('Target:'), findsNothing);
+      expect(find.text('Bheeshma Stuthi'), findsOneWidget);
+      final rulerFinder = find.byKey(const ValueKey('timeline_ruler_s1_ch9'));
+      final cardFinder = find.byType(Card);
+      expect(rulerFinder, findsOneWidget);
+      expect(find.byKey(const ValueKey('ruler_milestone_s1_ch9')), findsOneWidget);
+      expect(find.text('7 AM'), findsOneWidget);
+      expect(
+        tester.getTopLeft(rulerFinder).dx,
+        greaterThanOrEqualTo(tester.getTopRight(cardFinder).dx),
+      );
+      expect(tester.takeException(), isNull);
+
+      // 2. First entry (#1) displays 6 AM start marker on the ruler rail
+      final firstEntry = day1.adhyayams.first;
+      await pumpTile(
+        tester,
+        customEntry: firstEntry,
+        timelineRuler: slots[firstEntry.id],
+        rulerConnectBottom: true,
+        size: const Size(320, 640),
+        textScale: 1.5,
+      );
+      expect(find.byKey(const ValueKey('ruler_start_s1_ch1')), findsOneWidget);
+      expect(find.text('6 AM'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 3. Mid-hour entry (#14) displays 7:30 graduation mark on the ruler rail
+      final midEntry = day1.adhyayams.firstWhere((e) => e.id == 's1_ch14');
+      await pumpTile(
+        tester,
+        customEntry: midEntry,
+        timelineRuler: slots['s1_ch14'],
+        rulerConnectTop: true,
+        rulerConnectBottom: true,
+        size: const Size(320, 640),
+        textScale: 1.5,
+      );
+      expect(find.byKey(const ValueKey('ruler_mid_s1_ch14')), findsOneWidget);
+      expect(find.text('7:30'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 4. Isolated filtered entry (s2_ch9) shows compact band fallback (9–10) with long reader + Edit/Delete at 320x640 @ 1.5x
+      final isolatedEntry = day1.adhyayams.firstWhere((e) => e.id == 's2_ch9');
+      final longReader = assigned().copyWith(
+        name: 'Sri Venkataramana Narasimha Murthy Sharma Garu 123',
+        adhyayamId: isolatedEntry.id,
+        skandhamName: isolatedEntry.skandhamName,
+        adhyayamNumber: isolatedEntry.adhyayamNumber,
+        slokaCount: isolatedEntry.slokaCount,
+      );
+      await pumpTile(
+        tester,
+        customEntry: isolatedEntry,
+        reader: longReader,
+        timelineRuler: slots['s2_ch9'],
+        rulerShowBandFallback: true,
+        size: const Size(320, 640),
+        textScale: 1.5,
+        onEdit: () {},
+      );
+      expect(find.byKey(const ValueKey('ruler_mid_s2_ch9')), findsOneWidget);
+      expect(find.text('9–10'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 5. Carried-forward partial entry shows From Day 1 badge and no Target: text
+      final carried = milestone.copyWith(
+        id: 's1_ch9__d2_26_49',
+        baseAdhyayamId: 's1_ch9',
+        dayNumber: 2,
+        startSloka: 26,
+        endSloka: 49,
+        slokaCount: 24,
+        canonicalSlokaCount: 49,
+        carriedFromDay: 1,
+        clearCheckpoint: true,
+      );
+      await pumpTile(
+        tester,
+        customEntry: carried,
+        reader: assigned(),
+        size: const Size(320, 640),
+        textScale: 1.5,
+        onEdit: () {},
+      );
+      expect(find.text('From Day 1'), findsOneWidget);
+      expect(find.textContaining('Target:'), findsNothing);
+      expect(find.byType(TimelineRulerRail), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 }

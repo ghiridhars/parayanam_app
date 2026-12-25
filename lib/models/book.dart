@@ -43,4 +43,18 @@ class Book {
   static List<Book> getActiveBooks() {
     return availableBooks.where((book) => book.isActive).toList();
   }
+
+  /// Resolves a [Book] by [bookId], returning a safe fallback for unknown IDs.
+  static Book resolveById(String bookId) {
+    return availableBooks.firstWhere(
+      (b) => b.id == bookId,
+      orElse: () => Book(
+        id: bookId,
+        name: bookId,
+        displayName: bookId,
+        totalDays: 7,
+        isActive: false,
+      ),
+    );
+  }
 }

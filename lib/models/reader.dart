@@ -1,3 +1,5 @@
+import 'bhagavatam_schedule.dart';
+
 class Reader {
   final String id;
   final String name;
@@ -17,6 +19,7 @@ class Reader {
   final int? adhyayamNumber;
   final int? slokaCount;
   final bool isSponsorAssignment;
+  final bool isPartialAdhyayam;
 
   Reader({
     required this.id,
@@ -37,7 +40,43 @@ class Reader {
     this.adhyayamNumber,
     this.slokaCount,
     this.isSponsorAssignment = false,
+    this.isPartialAdhyayam = false,
   });
+
+  /// Builds a canonical Adhyayam-assigned [Reader] from an [AdhyayamEntry].
+  factory Reader.forAdhyayam({
+    required String id,
+    required String name,
+    required String categoryId,
+    required DateTime punchInTime,
+    required String bookId,
+    required int dayNumber,
+    String? sessionId,
+    required AdhyayamEntry entry,
+    bool isSponsorAssignment = false,
+  }) {
+    return Reader(
+      id: id,
+      name: name,
+      categoryId: categoryId,
+      punchInTime: punchInTime,
+      startLine: entry.startSloka,
+      endLine: entry.endSloka,
+      startParagraph: 1,
+      endParagraph: 1,
+      startChapter: entry.adhyayamNumber,
+      endChapter: entry.adhyayamNumber,
+      bookId: bookId,
+      dayNumber: dayNumber,
+      sessionId: sessionId,
+      adhyayamId: entry.id,
+      skandhamName: entry.skandhamName,
+      adhyayamNumber: entry.adhyayamNumber,
+      slokaCount: entry.slokaCount,
+      isSponsorAssignment: isSponsorAssignment,
+      isPartialAdhyayam: entry.isPartialRange,
+    );
+  }
 
   int get totalLines => endLine >= startLine ? endLine - startLine + 1 : 0;
   int get totalParagraphs =>
@@ -53,9 +92,13 @@ class Reader {
     }
     final skandham = skandhamName?.trim() ?? '';
     final chapter = adhyayamNumber ?? startChapter;
-    return skandham.isNotEmpty
+    final base = skandham.isNotEmpty
         ? '$skandham • Adhyayam $chapter'
         : 'Adhyayam $chapter';
+    if (isPartialAdhyayam || startLine > 1) {
+      return '$base (Slokas $startLine–$endLine)';
+    }
+    return base;
   }
 
   Reader copyWith({
@@ -77,6 +120,7 @@ class Reader {
     int? adhyayamNumber,
     int? slokaCount,
     bool? isSponsorAssignment,
+    bool? isPartialAdhyayam,
   }) {
     return Reader(
       id: id ?? this.id,
@@ -97,6 +141,7 @@ class Reader {
       adhyayamNumber: adhyayamNumber ?? this.adhyayamNumber,
       slokaCount: slokaCount ?? this.slokaCount,
       isSponsorAssignment: isSponsorAssignment ?? this.isSponsorAssignment,
+      isPartialAdhyayam: isPartialAdhyayam ?? this.isPartialAdhyayam,
     );
   }
 
@@ -120,6 +165,7 @@ class Reader {
       if (adhyayamNumber != null) 'adhyayamNumber': adhyayamNumber,
       if (slokaCount != null) 'slokaCount': slokaCount,
       if (isSponsorAssignment) 'isSponsorAssignment': true,
+      if (isPartialAdhyayam) 'isPartialAdhyayam': true,
     };
   }
 
@@ -143,6 +189,7 @@ class Reader {
       adhyayamNumber: json['adhyayamNumber'],
       slokaCount: json['slokaCount'],
       isSponsorAssignment: json['isSponsorAssignment'] ?? false,
+      isPartialAdhyayam: json['isPartialAdhyayam'] ?? false,
     );
   }
 }

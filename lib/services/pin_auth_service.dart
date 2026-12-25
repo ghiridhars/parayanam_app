@@ -1,10 +1,18 @@
 import 'dart:convert';
 import 'package:bcrypt/bcrypt.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants/app_config.dart';
+import '../core/constants/app_constants.dart';
 import '../core/constants/storage_keys.dart';
 import '../core/utils/app_logger.dart';
+
+String _hashPinIsolate(String pin) =>
+    BCrypt.hashpw(pin, BCrypt.gensalt(logRounds: AppConstants.bcryptWorkFactor));
+
+bool _verifyPinIsolate(({String pin, String hash}) args) =>
+    BCrypt.checkpw(args.pin, args.hash);
 
 /// Outcome of an activation or PIN verification attempt.
 typedef PinVerifyResult = ({
@@ -25,17 +33,20 @@ class PinAuthService {
 
   final bool _activationGateEnabled;
   final String _requiredActivationHash;
+  final bool _useIsolate;
 
   PinAuthService({
     bool? activationGateEnabled,
     String? requiredActivationHash,
     String? requiredActivationPlain,
+    bool useIsolate = true,
   })  : _activationGateEnabled =
             activationGateEnabled ?? AppConfig.enableActivationGate,
         _requiredActivationHash = _resolveHash(
           explicitHash: requiredActivationHash,
           explicitPlain: requiredActivationPlain,
-        );
+        ),
+        _useIsolate = useIsolate;
 
   static String _resolveHash({
     String? explicitHash,
@@ -144,19 +155,21 @@ class PinAuthService {
     );
   }
 
-  /// Validates and saves a new 4-digit PIN (bcrypt hashed).
+  /// Validates and saves a new 4-digit PIN (bcrypt hashed off the UI isolate).
   Future<String?> setPin(String pin) async {
     if (!_pinPattern.hasMatch(pin)) {
       return 'PIN must be exactly 4 digits';
     }
     final prefs = await SharedPreferences.getInstance();
-    final hash = BCrypt.hashpw(pin, BCrypt.gensalt());
+    final hash = _useIsolate
+        ? await compute(_hashPinIsolate, pin)
+        : _hashPinIsolate(pin);
     await prefs.setString(StorageKeys.appPinHash, hash);
     AppLogger.info('4-digit PIN configured');
     return null;
   }
 
-  /// Verifies a 4-digit PIN against the locally stored bcrypt hash.
+  /// Verifies a 4-digit PIN against the locally stored bcrypt hash off the UI isolate.
   Future<PinVerifyResult> verifyPin(String pin) async {
     if (!_pinPattern.hasMatch(pin)) {
       return (
@@ -176,7 +189,13 @@ class PinAuthService {
       );
     }
 
-    if (BCrypt.checkpw(pin, storedHash)) {
+    final matched = _useIsolate
+        ? await compute(
+            _verifyPinIsolate,
+            (pin: pin, hash: storedHash),
+          )
+        : _verifyPinIsolate((pin: pin, hash: storedHash));
+    if (matched) {
       return (success: true, error: null, blocked: false);
     }
 

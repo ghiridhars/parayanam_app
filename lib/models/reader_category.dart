@@ -3,14 +3,14 @@ import '../core/constants/app_constants.dart';
 class ReaderCategory {
   final String id;
   final String name;
-  String description;
-  int lineCount;
-  int minLines;
-  int? maxLines;
-  int paragraphCount;
-  int chapterCount;
+  final String description;
+  final int lineCount;
+  final int minLines;
+  final int? maxLines;
+  final int paragraphCount;
+  final int chapterCount;
 
-  ReaderCategory({
+  const ReaderCategory({
     required this.id,
     required this.name,
     required this.description,

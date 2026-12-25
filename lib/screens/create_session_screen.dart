@@ -97,18 +97,7 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
   DateTime _dateOnlyLocal(DateTime date) =>
       DateTime(date.year, date.month, date.day);
 
-  Book _resolveBook(String bookId) {
-    return Book.availableBooks.firstWhere(
-      (b) => b.id == bookId,
-      orElse: () => Book(
-        id: bookId,
-        name: bookId,
-        displayName: bookId,
-        totalDays: 7,
-        isActive: false,
-      ),
-    );
-  }
+  Book _resolveBook(String bookId) => Book.resolveById(bookId);
 
   Color _parseColor(String colorCode) => CategoryColors.parseHex(colorCode);
 
@@ -155,9 +144,14 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
                 );
         final existingReaders =
             await _dataService.loadSessionReaders(widget.editSession!.id);
+        final existingCarryForwards = await _dataService
+            .loadSessionCarryForwards(widget.editSession!.id);
         hasMahatmyamReaders = existingReaders.any(
-          (r) => BhagavatamSchedule.isMahatmyamAdhyayamId(r.adhyayamId),
-        );
+              (r) => BhagavatamSchedule.isMahatmyamAdhyayamId(r.adhyayamId),
+            ) ||
+            existingCarryForwards.any(
+              (c) => BhagavatamSchedule.isMahatmyamAdhyayamId(c.baseAdhyayamId),
+            );
       } else {
         // Creating new session - load book defaults
         categories = await _dataService.loadCategories(_selectedBookId!);
@@ -345,9 +339,11 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
     try {
       final rawSponsor = _sponsorNameController.text.trim();
       final effectiveSponsor = rawSponsor.isEmpty ? 'Sponsor' : rawSponsor;
-      final useSeparateMahatmyam = _isCanonicalBook &&
-          _includeMahatmyam &&
-          (widget.editSession == null ? true : _separateMahatmyamDay);
+      final isLegacyDay1Mahatmyam = widget.editSession != null &&
+          widget.editSession!.includeMahatmyam &&
+          !widget.editSession!.separateMahatmyamDay;
+      final useSeparateMahatmyam =
+          _isCanonicalBook && _includeMahatmyam && !isLegacyDay1Mahatmyam;
 
       var session = ReadingSession(
         id: widget.editSession?.id ??
@@ -385,25 +381,16 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
             _categories,
           );
           sponsorReaders.add(
-            Reader(
+            Reader.forAdhyayam(
               id: 'sponsor-${session.id}-${seq++}',
               name: effectiveSponsor,
               categoryId: naturalCat?.id ??
                   (_categories.isNotEmpty ? _categories.first.id : 'A'),
               punchInTime: now,
-              startLine: 1,
-              endLine: entry.slokaCount,
-              startParagraph: 1,
-              endParagraph: 1,
-              startChapter: entry.adhyayamNumber,
-              endChapter: entry.adhyayamNumber,
               bookId: _selectedBookId!,
               dayNumber: entry.dayNumber,
               sessionId: session.id,
-              adhyayamId: entry.id,
-              skandhamName: entry.skandhamName,
-              adhyayamNumber: entry.adhyayamNumber,
-              slokaCount: entry.slokaCount,
+              entry: entry,
               isSponsorAssignment: true,
             ),
           );
@@ -729,8 +716,13 @@ class _CreateSessionScreenState extends State<CreateSessionScreen> {
                             }
                             setState(() {
                               _includeMahatmyam = value;
-                              if (value && widget.editSession == null) {
+                              final isLegacyDay1 = widget.editSession != null &&
+                                  widget.editSession!.includeMahatmyam &&
+                                  !widget.editSession!.separateMahatmyamDay;
+                              if (value && !isLegacyDay1) {
                                 _separateMahatmyamDay = true;
+                              } else if (!value) {
+                                _separateMahatmyamDay = false;
                               }
                             });
                           },

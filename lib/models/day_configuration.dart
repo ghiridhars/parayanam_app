@@ -2,16 +2,30 @@ import '../core/constants/app_constants.dart';
 
 class DayConfiguration {
   final int dayNumber;
-  int maxLines;
-  int maxParagraphs;
-  int maxChapters;
+  final int maxLines;
+  final int maxParagraphs;
+  final int maxChapters;
 
-  DayConfiguration({
+  const DayConfiguration({
     required this.dayNumber,
     required this.maxLines,
     this.maxParagraphs = AppConstants.defaultMaxParagraphsPerDay,
     this.maxChapters = AppConstants.defaultMaxChaptersPerDay,
   });
+
+  DayConfiguration copyWith({
+    int? dayNumber,
+    int? maxLines,
+    int? maxParagraphs,
+    int? maxChapters,
+  }) {
+    return DayConfiguration(
+      dayNumber: dayNumber ?? this.dayNumber,
+      maxLines: maxLines ?? this.maxLines,
+      maxParagraphs: maxParagraphs ?? this.maxParagraphs,
+      maxChapters: maxChapters ?? this.maxChapters,
+    );
+  }
 
   Map<String, dynamic> toJson() {
     return {

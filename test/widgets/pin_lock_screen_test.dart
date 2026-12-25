@@ -30,6 +30,7 @@ void main() {
 
       final service = PinAuthService(
         requiredActivationHash: PinAuthService.sha256Hex('GURUVAYUR-2026'),
+        useIsolate: false,
       );
 
       await tester.pumpWidget(
@@ -76,7 +77,10 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final service = PinAuthService(requiredActivationHash: '');
+      final service = PinAuthService(
+        requiredActivationHash: '',
+        useIsolate: false,
+      );
       await service.setPin('7391');
 
       await tester.pumpWidget(
@@ -112,6 +116,7 @@ void main() {
 
       final service = PinAuthService(
         requiredActivationHash: PinAuthService.sha256Hex('GURUVAYUR-2026'),
+        useIsolate: false,
       );
 
       await tester.pumpWidget(
@@ -149,7 +154,10 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final service = PinAuthService(requiredActivationHash: '');
+      final service = PinAuthService(
+        requiredActivationHash: '',
+        useIsolate: false,
+      );
       await service.setPin('1234');
 
       await tester.pumpWidget(

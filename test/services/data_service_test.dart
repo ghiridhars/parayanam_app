@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:reader_app/core/constants/app_constants.dart';
 import 'package:reader_app/core/errors/exceptions.dart';
+import 'package:reader_app/models/bhagavatam_schedule.dart';
 import 'package:reader_app/models/reader.dart';
 import 'package:reader_app/models/reader_category.dart';
 import 'package:reader_app/models/reading_session.dart';
@@ -228,13 +229,6 @@ void main() {
       final userBSessions = await dataService.getAllReadingSessions();
       expect(userBSessions.length, 1);
       expect(userBSessions.first.id, 'session-b');
-    });
-
-    test('registerUser validates email format and rejects invalid emails', () async {
-      expect(
-        () => dataService.registerUser('Test User', 'not-an-email', 'secret123'),
-        throwsA(isA<ValidationException>()),
-      );
     });
 
     test('Adhyayam-assigned readers do not shift when another reader is deleted and duplicates are rejected', () async {
@@ -611,6 +605,323 @@ void main() {
       await dataService.updateReader(standalone.copyWith(name: 'Standalone Edited'));
       final standaloneList = await dataService.loadReaders('bhagavatam');
       expect(standaloneList.first.name, 'Standalone Edited');
+    });
+
+    test('saved readers auto-upsert, skip Sponsor, backfill once without resurrecting deletes, and clean up on session delete', () async {
+      final profile = UserProfile(
+        email: 'saved@example.com',
+        name: 'Coord',
+        passwordHash: 'hash',
+        createdAt: DateTime(2026, 12, 1),
+      );
+      await dataService.setDemoUser(profile);
+
+      var session = makeSession(id: 's-saved-readers', userId: profile.id);
+      await dataService.saveReadingSession(session);
+
+      // Pre-seed one regular reader and one Sponsor reader before saved-readers key exists
+      session = await dataService.addReadersToSession(
+        session,
+        [
+          Reader(
+            id: 'r-pre-1',
+            name: 'Ananya',
+            categoryId: 'B',
+            punchInTime: DateTime(2026, 12, 11, 8, 0),
+            startLine: 1,
+            endLine: 45,
+            startParagraph: 1,
+            endParagraph: 1,
+            startChapter: 3,
+            endChapter: 3,
+            bookId: 'bhagavatam',
+            dayNumber: 1,
+            adhyayamId: 's1_ch3',
+            skandhamName: 'Skandham I',
+            adhyayamNumber: 3,
+            slokaCount: 45,
+          ),
+          Reader(
+            id: 'r-sp-1',
+            name: 'Sponsor',
+            categoryId: 'A',
+            punchInTime: DateTime(2026, 12, 11, 8, 0),
+            startLine: 1,
+            endLine: 52,
+            startParagraph: 1,
+            endParagraph: 1,
+            startChapter: 8,
+            endChapter: 8,
+            bookId: 'bhagavatam',
+            dayNumber: 1,
+            adhyayamId: 's1_ch8',
+            skandhamName: 'Skandham I',
+            adhyayamNumber: 8,
+            slokaCount: 52,
+            isSponsorAssignment: true,
+          ),
+        ],
+        totalDays: 7,
+      );
+
+      // First load backfills Ananya (skips Sponsor)
+      var saved = await dataService.loadSavedReaders(
+        sessionId: session.id,
+        bookId: 'bhagavatam',
+      );
+      expect(saved.length, 1);
+      expect(saved.first.name, 'Ananya');
+      expect(saved.first.categoryId, 'B');
+
+      // Case-insensitive upsert updates category, and Sponsor placeholder is skipped
+      await dataService.upsertSavedReader(
+        sessionId: session.id,
+        bookId: 'bhagavatam',
+        name: 'ananya',
+        categoryId: 'A',
+      );
+      await dataService.upsertSavedReader(
+        sessionId: session.id,
+        bookId: 'bhagavatam',
+        name: 'Sponsor',
+        categoryId: 'A',
+      );
+      saved = await dataService.loadSavedReaders(
+        sessionId: session.id,
+        bookId: 'bhagavatam',
+      );
+      expect(saved.length, 1);
+      expect(saved.first.categoryId, 'A');
+
+      // Deleting Ananya persists empty list and does NOT re-backfill on next load
+      await dataService.deleteSavedReader(
+        sessionId: session.id,
+        bookId: 'bhagavatam',
+        name: 'Ananya',
+      );
+      saved = await dataService.loadSavedReaders(
+        sessionId: session.id,
+        bookId: 'bhagavatam',
+      );
+      expect(saved, isEmpty);
+
+      // Add another saved reader and verify deleteReadingSession cleans up storage
+      await dataService.upsertSavedReader(
+        sessionId: session.id,
+        bookId: 'bhagavatam',
+        name: 'Raghavan',
+        categoryId: 'C',
+      );
+      await dataService.deleteReadingSession(session.id);
+      final afterDelete = await dataService.loadSavedReaders(
+        sessionId: session.id,
+        bookId: 'bhagavatam',
+      );
+      expect(afterDelete, isEmpty);
+    });
+
+    test('applyCarryForward and undoCarryForward trim/restore partial slokas, guard done days, and guard chained undos', () async {
+      final profile = UserProfile(
+        email: 'cf@example.com',
+        name: 'Coord',
+        passwordHash: 'hash',
+        createdAt: DateTime(2026, 12, 1),
+      );
+      await dataService.setDemoUser(profile);
+
+      var session = makeSession(id: 's-cf-1', userId: profile.id);
+      await dataService.saveReadingSession(session);
+
+      final day1 = BhagavatamSchedule.getDaySchedule(1);
+      final ch20 = day1.adhyayams.firstWhere((e) => e.id == 's3_ch20'); // 53 slokas
+      final ch21 = day1.adhyayams.firstWhere((e) => e.id == 's3_ch21'); // 56 slokas
+
+      // Assign readers on Day 1 for both ch20 and ch21
+      session = await dataService.addReadersToSession(
+        session,
+        [
+          Reader(
+            id: 'r-20',
+            name: 'Anand',
+            categoryId: 'A',
+            punchInTime: DateTime(2026, 12, 11, 11, 0),
+            startLine: 1,
+            endLine: 53,
+            startParagraph: 1,
+            endParagraph: 1,
+            startChapter: 20,
+            endChapter: 20,
+            bookId: 'bhagavatam',
+            dayNumber: 1,
+            adhyayamId: 's3_ch20',
+            skandhamName: 'Skandham III',
+            adhyayamNumber: 20,
+            slokaCount: 53,
+          ),
+          Reader(
+            id: 'r-21',
+            name: 'Bala',
+            categoryId: 'A',
+            punchInTime: DateTime(2026, 12, 11, 11, 10),
+            startLine: 1,
+            endLine: 56,
+            startParagraph: 1,
+            endParagraph: 1,
+            startChapter: 21,
+            endChapter: 21,
+            bookId: 'bhagavatam',
+            dayNumber: 1,
+            adhyayamId: 's3_ch21',
+            skandhamName: 'Skandham III',
+            adhyayamNumber: 21,
+            slokaCount: 56,
+          ),
+        ],
+        totalDays: 7,
+      );
+
+      // Carry forward ch20 partial (after sloka 25) + ch21 whole to Day 2
+      session = await dataService.applyCarryForward(
+        session: session,
+        fromDay: 1,
+        toDay: 2,
+        wholeEntries: [ch21],
+        partialEntry: ch20,
+        lastCompletedSlokaOnFromDay: 25,
+        totalDays: 7,
+      );
+
+      var readers = await dataService.loadSessionReaders(session.id);
+      // Bala (whole moved) removed from Day 1; Anand trimmed to 1-25 (25 slokas)
+      expect(readers.length, 1);
+      expect(readers.first.name, 'Anand');
+      expect(readers.first.startLine, 1);
+      expect(readers.first.endLine, 25);
+      expect(readers.first.slokaCount, 25);
+      expect(readers.first.isPartialAdhyayam, isTrue);
+      expect(readers.first.adhyayamLabel, 'Skandham III • Adhyayam 20 (Slokas 1–25)');
+
+      final cfs = await dataService.loadSessionCarryForwards(session.id);
+      expect(cfs.length, 2);
+      final partialCf = cfs.firstWhere((c) => c.baseAdhyayamId == 's3_ch20');
+      expect(partialCf.id, 's3_ch20__d2_26_53');
+      expect(partialCf.slokaCount, 28);
+
+      // Undo partial carry-forward -> restores Anand back to 53 slokas
+      session = await dataService.undoCarryForward(
+        session: session,
+        carryForwardId: partialCf.id,
+        totalDays: 7,
+      );
+      readers = await dataService.loadSessionReaders(session.id);
+      expect(readers.first.endLine, 53);
+      expect(readers.first.slokaCount, 53);
+      expect(readers.first.isPartialAdhyayam, isFalse);
+
+      // Marking Day 2 as Done blocks carrying forward from Day 1 -> Day 2
+      final statuses = await dataService.loadDayStatuses(session.id, 7);
+      await dataService.saveDayStatuses(
+        session.id,
+        statuses
+            .map((s) => s.dayNumber == 2 ? s.copyWith(isDone: true) : s)
+            .toList(),
+      );
+      await expectLater(
+        () => dataService.applyCarryForward(
+          session: session,
+          fromDay: 1,
+          toDay: 2,
+          wholeEntries: [ch20],
+          totalDays: 7,
+        ),
+        throwsA(isA<ValidationException>()),
+      );
+    });
+
+    test('chained whole-Adhyayam carry-forward (Day 1 -> 2 -> 3) blocks early Day 1 undo, then unwinds cleanly Day 2 -> Day 1', () async {
+      final profile = UserProfile(
+        email: 'chain@example.com',
+        name: 'Coord',
+        passwordHash: 'hash',
+        createdAt: DateTime(2026, 12, 1),
+      );
+      await dataService.setDemoUser(profile);
+
+      var session = makeSession(id: 's-cf-chain', userId: profile.id);
+      await dataService.saveReadingSession(session);
+
+      final day1Ch22 = BhagavatamSchedule.getDaySchedule(1)
+          .adhyayams
+          .firstWhere((e) => e.id == 's3_ch22');
+
+      // Step 1: Carry s3_ch22 whole from Day 1 -> Day 2
+      session = await dataService.applyCarryForward(
+        session: session,
+        fromDay: 1,
+        toDay: 2,
+        wholeEntries: [day1Ch22],
+        totalDays: 7,
+      );
+
+      var cfs = await dataService.loadSessionCarryForwards(session.id);
+      expect(cfs.length, 1);
+      final hop1 = cfs.first;
+      expect(hop1.id, 's3_ch22__d2');
+      expect(hop1.sourceSlotId, 's3_ch22');
+
+      // Resolve Day 2 and carry that carried-in slot forward from Day 2 -> Day 3
+      final day2Schedule = BhagavatamSchedule.resolveEffectiveDaySchedule(
+        2,
+        carryForwards: cfs,
+      );
+      final day2Carried = day2Schedule.adhyayams.first;
+      expect(day2Carried.id, 's3_ch22__d2');
+      expect(day2Carried.carriedFromDay, 1);
+
+      session = await dataService.applyCarryForward(
+        session: session,
+        fromDay: 2,
+        toDay: 3,
+        wholeEntries: [day2Carried],
+        totalDays: 7,
+      );
+
+      cfs = await dataService.loadSessionCarryForwards(session.id);
+      expect(cfs.length, 2);
+      final hop2 = cfs.firstWhere((c) => c.fromDay == 2 && c.toDay == 3);
+      expect(hop2.id, 's3_ch22__d3');
+      expect(hop2.sourceSlotId, 's3_ch22__d2');
+
+      // Attempting to undo Day 1 -> 2 while Day 2 -> 3 exists must be rejected
+      await expectLater(
+        () => dataService.undoCarryForward(
+          session: session,
+          carryForwardId: hop1.id,
+          fromDay: hop1.fromDay,
+          totalDays: 7,
+        ),
+        throwsA(isA<ValidationException>()),
+      );
+
+      // Undoing the tail hop (Day 2 -> 3) succeeds cleanly (no deadlock!)
+      session = await dataService.undoCarryForward(
+        session: session,
+        carryForwardId: hop2.id,
+        fromDay: hop2.fromDay,
+        totalDays: 7,
+      );
+      cfs = await dataService.loadSessionCarryForwards(session.id);
+      expect(cfs.length, 1);
+      expect(cfs.single.id, hop1.id);
+
+      // Now undoing Day 1 -> 2 also succeeds cleanly
+      session = await dataService.undoCarryForward(
+        session: session,
+        carryForwardId: hop1.id,
+        fromDay: hop1.fromDay,
+        totalDays: 7,
+      );
+      expect(await dataService.loadSessionCarryForwards(session.id), isEmpty);
     });
   });
 }

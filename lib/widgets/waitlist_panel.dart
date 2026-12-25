@@ -5,7 +5,10 @@ import '../core/theme/category_colors.dart';
 import '../core/utils/validators.dart';
 import '../models/bhagavatam_schedule.dart';
 import '../models/reader_category.dart';
+import '../models/saved_reader.dart';
 import '../models/waitlist_entry.dart';
+import 'category_chip_selector.dart';
+import 'reader_name_autocomplete_field.dart';
 
 typedef AddWaitlistResult = ({String name, String? preferredCategoryId});
 
@@ -14,17 +17,25 @@ typedef AddWaitlistResult = ({String name, String? preferredCategoryId});
 Future<AddWaitlistResult?> showAddToWaitlistDialog(
   BuildContext context, {
   required List<ReaderCategory> categories,
+  List<SavedReader> savedReaders = const [],
 }) {
   return showDialog<AddWaitlistResult>(
     context: context,
-    builder: (dialogContext) => _AddToWaitlistDialog(categories: categories),
+    builder: (dialogContext) => _AddToWaitlistDialog(
+      categories: categories,
+      savedReaders: savedReaders,
+    ),
   );
 }
 
 class _AddToWaitlistDialog extends StatefulWidget {
   final List<ReaderCategory> categories;
+  final List<SavedReader> savedReaders;
 
-  const _AddToWaitlistDialog({required this.categories});
+  const _AddToWaitlistDialog({
+    required this.categories,
+    this.savedReaders = const [],
+  });
 
   @override
   State<_AddToWaitlistDialog> createState() => _AddToWaitlistDialogState();
@@ -71,20 +82,23 @@ class _AddToWaitlistDialogState extends State<_AddToWaitlistDialog> {
               style: TextStyle(fontSize: 15, color: Colors.black87),
             ),
             const SizedBox(height: 14),
-            TextField(
-              key: const Key('waitlist_name_field'),
+            ReaderNameAutocompleteField(
+              fieldKey: const Key('waitlist_name_field'),
               controller: _nameController,
+              savedReaders: widget.savedReaders,
               autofocus: true,
-              textCapitalization: TextCapitalization.words,
-              style: const TextStyle(fontSize: 18),
-              decoration: InputDecoration(
-                labelText: 'Reader Name',
-                border: const OutlineInputBorder(),
-                prefixIcon: const Icon(Icons.person_add_alt_1),
-                errorText: _errorText,
-              ),
+              prefixIcon: Icons.person_add_alt_1,
+              errorText: _errorText,
               onChanged: (_) {
                 if (_errorText != null) setState(() => _errorText = null);
+              },
+              onSavedReaderSelected: (saved) {
+                setState(() {
+                  if (widget.categories.any((c) => c.id == saved.categoryId)) {
+                    _preferredCategoryId = saved.categoryId;
+                  }
+                  _errorText = null;
+                });
               },
               onSubmitted: (_) => _confirm(),
             ),
@@ -94,10 +108,14 @@ class _AddToWaitlistDialogState extends State<_AddToWaitlistDialog> {
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
+            CategoryChipSelector(
+              categories: widget.categories,
+              selectedCategoryId: _preferredCategoryId,
+              keyPrefix: 'waitlist_cat_',
+              fontSize: 14,
+              onSelected: (cat) =>
+                  setState(() => _preferredCategoryId = cat.id),
+              leadingChildren: [
                 ChoiceChip(
                   key: const Key('waitlist_cat_any'),
                   label: const Text('Any'),
@@ -105,26 +123,6 @@ class _AddToWaitlistDialogState extends State<_AddToWaitlistDialog> {
                   onSelected: (_) =>
                       setState(() => _preferredCategoryId = null),
                 ),
-                ...widget.categories.map((cat) {
-                  final selected = _preferredCategoryId == cat.id;
-                  final color = CategoryColors.forId(cat.id);
-                  return ChoiceChip(
-                    key: Key('waitlist_cat_${cat.id}'),
-                    selected: selected,
-                    selectedColor: color,
-                    backgroundColor: color.withValues(alpha: 0.12),
-                    label: Text(
-                      '${cat.id} (${cat.rangeLabel})',
-                      softWrap: true,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: selected ? Colors.white : Colors.black87,
-                      ),
-                    ),
-                    onSelected: (_) =>
-                        setState(() => _preferredCategoryId = cat.id),
-                  );
-                }),
               ],
             ),
           ],

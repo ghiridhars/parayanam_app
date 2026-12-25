@@ -5,16 +5,19 @@ import '../core/utils/app_logger.dart';
 import '../core/utils/validators.dart';
 import '../models/bhagavatam_schedule.dart';
 import '../models/book.dart';
+import '../models/carry_forward_record.dart';
 import '../models/day_configuration.dart';
 import '../models/reader.dart';
 import '../models/reader_category.dart';
 import '../models/reading_session.dart';
+import '../models/saved_reader.dart';
 import '../models/user_profile.dart';
 import '../models/waitlist_entry.dart';
 import '../services/csv_export_service.dart';
 import '../services/data_service.dart';
 import '../widgets/adhyayam_tile.dart';
 import '../widgets/assign_reader_form.dart';
+import '../widgets/carry_forward_dialog.dart';
 import '../widgets/legacy_assignment_view.dart';
 import '../widgets/mahatmyam_bulk_assign_form.dart';
 import '../widgets/quick_assign_dialog.dart';
@@ -48,7 +51,7 @@ enum _DayViewTab { schedule, waitlist }
 
 class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
   static const double _wideBreakpoint = 1080;
-  static const double _wideMaxWidth = 1320;
+  static const double _wideMaxWidth = 1380;
   static const double _narrowMaxWidth = 920;
   static const double _wideLeftPaneWidth = 420;
 
@@ -64,6 +67,8 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
   List<Reader> _allReaders = [];
   List<Reader> _readers = [];
   List<WaitlistEntry> _dayWaitlist = [];
+  List<SavedReader> _savedReaders = [];
+  List<CarryForwardRecord> _carryForwards = [];
   List<ReaderCategory> _categories = [];
   List<DayConfiguration> _dayConfigs = [];
   int _currentLine = 1;
@@ -84,6 +89,12 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
   SaptahamDaySchedule? _cachedDaySchedule;
   Map<String, Reader> _assignedByAdhyayamId = const {};
   List<AdhyayamEntry> _unassignedAdhyayams = const [];
+  Map<String, TimelineRulerSlot> _timelineRulerSlots = const {};
+
+  Map<String, TimelineRulerSlot> get _effectiveRulerSlots =>
+      _cachedDaySchedule != null
+          ? _timelineRulerSlots
+          : _daySchedule.buildTimelineRulerSlots();
 
   bool get _isCanonicalBook =>
       BhagavatamSchedule.isCanonicalBook(widget.book.id);
@@ -94,12 +105,21 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
 
   bool get _effectiveReadOnly => widget.isReadOnly || _isCurrentDayDone;
 
+  int? get _nextDayNumber => _session == null || !_isCanonicalBook
+      ? null
+      : BhagavatamSchedule.nextDayInSession(
+          _currentDay,
+          totalDays: widget.book.totalDays,
+          hasSeparateMahatmyamDay: _session!.hasSeparateMahatmyamDay,
+        );
+
   SaptahamDaySchedule get _daySchedule =>
       _cachedDaySchedule ??
-      BhagavatamSchedule.getDaySchedule(
+      BhagavatamSchedule.resolveEffectiveDaySchedule(
         _currentDay,
         includeMahatmyam: _session?.includeMahatmyam ?? false,
         separateMahatmyamDay: _session?.separateMahatmyamDay ?? false,
+        carryForwards: _carryForwards,
       );
 
   int get _openCount => _unassignedAdhyayams.length;
@@ -145,10 +165,11 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
 
   void _rebuildCanonicalCaches(List<Reader> readersForDay) {
     if (!_isCanonicalBook) return;
-    final schedule = BhagavatamSchedule.getDaySchedule(
+    final schedule = BhagavatamSchedule.resolveEffectiveDaySchedule(
       _currentDay,
       includeMahatmyam: _session?.includeMahatmyam ?? false,
       separateMahatmyamDay: _session?.separateMahatmyamDay ?? false,
+      carryForwards: _carryForwards,
     );
     final assigned = <String, Reader>{
       for (final r in readersForDay)
@@ -161,6 +182,7 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
     _cachedDaySchedule = schedule;
     _assignedByAdhyayamId = assigned;
     _unassignedAdhyayams = unassigned;
+    _timelineRulerSlots = schedule.buildTimelineRulerSlots();
     final openIds = unassigned.map((e) => e.id).toSet();
     _bulkSelectedIds = _bulkSelectedIds.intersection(openIds);
   }
@@ -190,6 +212,7 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
 
       bool isDayDone = false;
       List<WaitlistEntry> dayWaitlist = const [];
+      List<CarryForwardRecord> carryForwards = const [];
       if (latestSession != null) {
         final statuses = await _dataService.loadDayStatuses(
           latestSession.id,
@@ -206,7 +229,13 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
         dayWaitlist = allWaitlist
             .where((w) => w.dayNumber == _currentDay)
             .toList(growable: false);
+        carryForwards =
+            await _dataService.loadSessionCarryForwards(latestSession.id);
       }
+      final savedReaders = await _dataService.loadSavedReaders(
+        sessionId: latestSession?.id,
+        bookId: widget.book.id,
+      );
 
       List<DayConfiguration> dayConfigs = const [];
       ({int line, int paragraph, int chapter}) next =
@@ -234,6 +263,8 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
         _allReaders = allReaders;
         _readers = readersForDay;
         _dayWaitlist = dayWaitlist;
+        _savedReaders = savedReaders;
+        _carryForwards = carryForwards;
         _categories = categories;
         _isCurrentDayDone = isDayDone;
         _dayConfigs = dayConfigs;
@@ -517,29 +548,27 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
       currentReader: currentReader,
       categories: _categories,
       dayWaitlist: _dayWaitlist,
+      savedReaders: _savedReaders,
+      onCarryForward: _nextDayNumber != null
+          ? () => _openCarryForwardDialog(
+                initialSelectedIds: {entry.id},
+                initialPartialEntryId: entry.slokaCount >= 2 ? entry.id : null,
+              )
+          : null,
     );
     if (result == null || !mounted) return;
 
     try {
       if (result.swappedWaitlistEntryId != null && _session != null) {
-        final replacement = Reader(
+        final replacement = Reader.forAdhyayam(
           id: '${DateTime.now().microsecondsSinceEpoch}-${_allReaders.length}',
           name: result.name,
           categoryId: result.category.id,
           punchInTime: DateTime.now(),
-          startLine: 1,
-          endLine: entry.slokaCount,
-          startParagraph: 1,
-          endParagraph: 1,
-          startChapter: entry.adhyayamNumber,
-          endChapter: entry.adhyayamNumber,
           bookId: widget.book.id,
           dayNumber: _currentDay,
           sessionId: _session!.id,
-          adhyayamId: entry.id,
-          skandhamName: entry.skandhamName,
-          adhyayamNumber: entry.adhyayamNumber,
-          slokaCount: entry.slokaCount,
+          entry: entry,
           isSponsorAssignment: result.isSponsorAssignment,
         );
         _session = await _dataService.swapReaderWithWaitlistEntry(
@@ -549,6 +578,14 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
           replacementReader: replacement,
           totalDays: widget.book.totalDays,
         );
+        if (!result.isSponsorAssignment) {
+          await _dataService.upsertSavedReader(
+            sessionId: _session?.id,
+            bookId: widget.book.id,
+            name: replacement.name,
+            categoryId: replacement.categoryId,
+          );
+        }
         await _loadData();
         if (!mounted) return;
         ScaffoldMessenger.of(context)
@@ -577,6 +614,14 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
         );
       } else {
         await _dataService.updateReader(updated);
+      }
+      if (!result.isSponsorAssignment) {
+        await _dataService.upsertSavedReader(
+          sessionId: _session?.id,
+          bookId: widget.book.id,
+          name: updated.name,
+          categoryId: updated.categoryId,
+        );
       }
       await _loadData();
       if (!mounted) return;
@@ -618,6 +663,14 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
         addedAt: DateTime.now(),
       );
       await _dataService.addSessionWaitlistEntry(_session!.id, entry);
+      if (preferredCategoryId != null) {
+        await _dataService.upsertSavedReader(
+          sessionId: _session?.id,
+          bookId: widget.book.id,
+          name: name,
+          categoryId: preferredCategoryId,
+        );
+      }
       await _loadData();
       if (!mounted) return null;
       ScaffoldMessenger.of(context)
@@ -633,6 +686,191 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
       AppLogger.error('Failed to add to waitlist', e, stackTrace);
       return 'Failed to add to waitlist: $e';
     }
+  }
+
+  Future<void> _openCarryForwardDialog({
+    Set<String>? initialSelectedIds,
+    String? initialPartialEntryId,
+    CarryForwardMode initialMode = CarryForwardMode.whole,
+  }) async {
+    final nextDay = _nextDayNumber;
+    if (_effectiveReadOnly || _session == null || nextDay == null) return;
+
+    final result = await showCarryForwardDialog(
+      context,
+      fromDay: _currentDay,
+      toDay: nextDay,
+      activeEntries: _daySchedule.adhyayams,
+      assignedByAdhyayamId: _assignedByAdhyayamId,
+      initialSelectedIds: initialSelectedIds ??
+          _unassignedAdhyayams.map((e) => e.id).toSet(),
+      initialPartialEntryId: initialPartialEntryId,
+      initialMode: initialMode,
+    );
+    if (result == null || !mounted) return;
+
+    try {
+      _session = await _dataService.applyCarryForward(
+        session: _session!,
+        fromDay: _currentDay,
+        toDay: nextDay,
+        wholeEntries: result.wholeEntries,
+        partialEntry: result.partialEntry,
+        lastCompletedSlokaOnFromDay: result.lastCompletedSloka,
+        totalDays: widget.book.totalDays,
+      );
+      await _loadData();
+      if (!mounted) return;
+
+      final movedCount =
+          result.wholeEntries.length + (result.partialEntry != null ? 1 : 0);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Carried forward $movedCount item${movedCount == 1 ? '' : 's'} to ${BhagavatamSchedule.dayLabel(nextDay)}',
+            ),
+            backgroundColor: Colors.deepOrange.shade700,
+          ),
+        );
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to carry forward', e, stackTrace);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('$e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+    }
+  }
+
+  Future<void> _undoCarryForward(CarryForwardRecord record) async {
+    if (_effectiveReadOnly || _session == null) return;
+    try {
+      _session = await _dataService.undoCarryForward(
+        session: _session!,
+        carryForwardId: record.id,
+        fromDay: record.fromDay,
+        totalDays: widget.book.totalDays,
+      );
+      await _loadData();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Returned carried-forward item back to ${BhagavatamSchedule.dayLabel(_currentDay)}',
+            ),
+            backgroundColor: Colors.green,
+          ),
+        );
+    } catch (e, stackTrace) {
+      AppLogger.error('Failed to undo carry-forward', e, stackTrace);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('$e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+    }
+  }
+
+  Future<void> _openManageSavedReadersDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: Text('Saved Readers (${_savedReaders.length})'),
+            content: SizedBox(
+              width: 380,
+              child: _savedReaders.isEmpty
+                  ? const Text(
+                      'No saved readers yet. Readers are automatically saved here as you assign them.',
+                    )
+                  : ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 320),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: _savedReaders.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (context, index) {
+                          final saved = _savedReaders[index];
+                          final color = CategoryColors.forId(saved.categoryId);
+                          return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: CircleAvatar(
+                              backgroundColor: color,
+                              child: Text(
+                                saved.categoryId,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            title: Text(saved.name),
+                            subtitle: Text('Category ${saved.categoryId}'),
+                            trailing: IconButton(
+                              key: ValueKey(
+                                'dialog_delete_saved_${saved.normalizedKey}',
+                              ),
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                color: Colors.red,
+                              ),
+                              tooltip: 'Remove saved reader',
+                              onPressed: () async {
+                                final updated =
+                                    await _dataService.deleteSavedReader(
+                                  sessionId: _session?.id,
+                                  bookId: widget.book.id,
+                                  name: saved.name,
+                                );
+                                if (!mounted) return;
+                                setState(() => _savedReaders = updated);
+                                setDialogState(() {});
+                              },
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+            ),
+            actions: [
+              if (_savedReaders.isNotEmpty)
+                TextButton(
+                  onPressed: () async {
+                    await _dataService.clearSavedReaders(
+                      sessionId: _session?.id,
+                      bookId: widget.book.id,
+                    );
+                    if (!mounted) return;
+                    setState(() => _savedReaders = []);
+                    setDialogState(() {});
+                  },
+                  child: const Text(
+                    'Clear All',
+                    style: TextStyle(color: Colors.red),
+                  ),
+                ),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _deleteReader(Reader reader) async {
@@ -728,6 +966,7 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
         dayReaders: _readers,
         categories: _categories,
         dayWaitlist: _dayWaitlist,
+        carryForwards: _carryForwards,
       );
 
       if (!mounted || !result.didExport) return;
@@ -756,6 +995,7 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
     final result = await showAddToWaitlistDialog(
       context,
       categories: _categories,
+      savedReaders: _savedReaders,
     );
     if (result == null || !mounted) return;
 
@@ -768,6 +1008,14 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
         addedAt: DateTime.now(),
       );
       await _dataService.addSessionWaitlistEntry(_session!.id, entry);
+      if (result.preferredCategoryId != null) {
+        await _dataService.upsertSavedReader(
+          sessionId: _session?.id,
+          bookId: widget.book.id,
+          name: entry.name,
+          categoryId: result.preferredCategoryId!,
+        );
+      }
       await _loadData();
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -840,24 +1088,15 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
       final categoryId = matchedCat?.id ??
           (_categories.isNotEmpty ? _categories.first.id : 'A');
 
-      final reader = Reader(
+      final reader = Reader.forAdhyayam(
         id: '${DateTime.now().microsecondsSinceEpoch}-${_allReaders.length}',
         name: waitlistEntry.name,
         categoryId: categoryId,
         punchInTime: DateTime.now(),
-        startLine: 1,
-        endLine: targetEntry.slokaCount,
-        startParagraph: 1,
-        endParagraph: 1,
-        startChapter: targetEntry.adhyayamNumber,
-        endChapter: targetEntry.adhyayamNumber,
         bookId: widget.book.id,
         dayNumber: _currentDay,
         sessionId: _session!.id,
-        adhyayamId: targetEntry.id,
-        skandhamName: targetEntry.skandhamName,
-        adhyayamNumber: targetEntry.adhyayamNumber,
-        slokaCount: targetEntry.slokaCount,
+        entry: targetEntry,
       );
 
       _session = await _dataService.promoteWaitlistEntry(
@@ -865,6 +1104,12 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
         waitlistEntryId: waitlistEntry.id,
         reader: reader,
         totalDays: widget.book.totalDays,
+      );
+      await _dataService.upsertSavedReader(
+        sessionId: _session?.id,
+        bookId: widget.book.id,
+        name: reader.name,
+        categoryId: reader.categoryId,
       );
       await _loadData();
       if (!mounted) return;
@@ -939,24 +1184,15 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
       final now = DateTime.now();
       final newReaders = [
         for (int i = 0; i < entries.length; i++)
-          Reader(
+          Reader.forAdhyayam(
             id: '${now.microsecondsSinceEpoch}-${_allReaders.length}-$i',
             name: name,
             categoryId: category.id,
             punchInTime: now,
-            startLine: 1,
-            endLine: entries[i].slokaCount,
-            startParagraph: 1,
-            endParagraph: 1,
-            startChapter: entries[i].adhyayamNumber,
-            endChapter: entries[i].adhyayamNumber,
             bookId: widget.book.id,
             dayNumber: _currentDay,
             sessionId: _session?.id,
-            adhyayamId: entries[i].id,
-            skandhamName: entries[i].skandhamName,
-            adhyayamNumber: entries[i].adhyayamNumber,
-            slokaCount: entries[i].slokaCount,
+            entry: entries[i],
           ),
       ];
 
@@ -971,6 +1207,12 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
           await _dataService.addReader(r);
         }
       }
+      await _dataService.upsertSavedReader(
+        sessionId: _session?.id,
+        bookId: widget.book.id,
+        name: name,
+        categoryId: category.id,
+      );
 
       if (!mounted) return null;
       _bulkSelectedIds.clear();
@@ -1039,6 +1281,7 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                     categories: _categories,
                     unassigned: _unassignedAdhyayams,
                     initialSelectedIds: _bulkSelectedIds,
+                    savedReaders: _savedReaders,
                     onSubmit: (name, category, entries) async {
                       final err = await _bulkAssignAdhyayams(
                         name: name,
@@ -1107,24 +1350,15 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
     }
 
     try {
-      final reader = Reader(
+      final reader = Reader.forAdhyayam(
         id: '${DateTime.now().microsecondsSinceEpoch}-${_allReaders.length}',
         name: name,
         categoryId: category.id,
         punchInTime: DateTime.now(),
-        startLine: 1,
-        endLine: entry.slokaCount,
-        startParagraph: 1,
-        endParagraph: 1,
-        startChapter: entry.adhyayamNumber,
-        endChapter: entry.adhyayamNumber,
         bookId: widget.book.id,
         dayNumber: _currentDay,
         sessionId: _session?.id,
-        adhyayamId: entry.id,
-        skandhamName: entry.skandhamName,
-        adhyayamNumber: entry.adhyayamNumber,
-        slokaCount: entry.slokaCount,
+        entry: entry,
       );
 
       if (_session != null) {
@@ -1136,6 +1370,12 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
       } else {
         await _dataService.addReader(reader);
       }
+      await _dataService.upsertSavedReader(
+        sessionId: _session?.id,
+        bookId: widget.book.id,
+        name: name,
+        categoryId: category.id,
+      );
 
       if (!mounted) return null;
       _suggestedAdhyayamId = null;
@@ -1147,7 +1387,7 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
         ..showSnackBar(
           SnackBar(
             content: Text(
-              '${reader.name} assigned (Day ${reader.dayNumber}): '
+              '${reader.name} assigned (${BhagavatamSchedule.dayLabel(reader.dayNumber)}): '
               '${entry.fullTitle} (${entry.slokaCount} slokas)',
               style: const TextStyle(fontSize: 16),
             ),
@@ -1183,6 +1423,13 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
       entry: entry,
       categories: _categories,
       derivedCategory: derived,
+      savedReaders: _savedReaders,
+      onCarryForward: _nextDayNumber != null
+          ? () => _openCarryForwardDialog(
+                initialSelectedIds: {entry.id},
+                initialPartialEntryId: entry.slokaCount >= 2 ? entry.id : null,
+              )
+          : null,
     );
     if (result == null || !mounted) return;
 
@@ -1217,8 +1464,8 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                     Expanded(
                       child: Text(
                         initialWaitlistMode
-                            ? 'Add to Waitlist • Day $_currentDay'
-                            : 'Add Reader • Day $_currentDay',
+                            ? 'Add to Waitlist • ${BhagavatamSchedule.dayLabel(_currentDay)}'
+                            : 'Add Reader • ${BhagavatamSchedule.dayLabel(_currentDay)}',
                         style: const TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.bold,
@@ -1244,6 +1491,7 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                     currentDay: _currentDay,
                     totalDays: widget.book.totalDays,
                     initialWaitlistMode: initialWaitlistMode,
+                    savedReaders: _savedReaders,
                     onSelectedAdhyayamChanged: _onSuggestedChanged,
                     onGoToNextDay: () {
                       Navigator.of(sheetContext).pop();
@@ -1287,9 +1535,10 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
   }
 
   Widget _buildReadOnlyBanner() {
+    final dayText = BhagavatamSchedule.dayLabel(_currentDay);
     final message = _isCurrentDayDone
-        ? 'Day $_currentDay is marked as completed (read-only).'
-        : 'Viewing Day $_currentDay in read-only mode.';
+        ? '$dayText is marked as completed (read-only).'
+        : 'Viewing $dayText in read-only mode.';
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -1660,14 +1909,125 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
               '★ Important ($_importantCount)',
               _AdhyayamFilter.important,
             ),
+          if (!_effectiveReadOnly &&
+              _nextDayNumber != null &&
+              _daySchedule.adhyayams.isNotEmpty)
+            ActionChip(
+              key: const Key('day_carry_forward_button'),
+              avatar: Icon(
+                Icons.redo_rounded,
+                size: 18,
+                color: Colors.deepOrange.shade800,
+              ),
+              label: Text(
+                'Carry Forward',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.deepOrange.shade900,
+                ),
+              ),
+              backgroundColor: Colors.deepOrange.shade50,
+              side: BorderSide(color: Colors.deepOrange.shade300),
+              materialTapTargetSize: MaterialTapTargetSize.padded,
+              onPressed: () => _openCarryForwardDialog(),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildAdhyayamTile(AdhyayamEntry entry) {
+  Widget _buildCarriedOutSummaryCard() {
+    final carriedOut = _daySchedule.carriedOutRecords;
+    if (carriedOut.isEmpty) return const SizedBox.shrink();
+
+    return Card(
+      key: const Key('carried_out_summary_card'),
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+      color: Colors.deepOrange.shade50.withValues(alpha: 0.96),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Colors.deepOrange.shade200),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.redo_rounded,
+                  size: 20,
+                  color: Colors.deepOrange.shade800,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Carried Forward (${carriedOut.length})',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.deepOrange.shade900,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (final rec in carriedOut)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _describeCarryForwardRecord(rec),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    if (!_effectiveReadOnly)
+                      TextButton(
+                        key: ValueKey('undo_carry_forward_${rec.id}'),
+                        onPressed: () => _undoCarryForward(rec),
+                        child: const Text('Undo'),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _describeCarryForwardRecord(CarryForwardRecord rec) {
+    final canonical = BhagavatamSchedule.findCanonicalEntry(rec.baseAdhyayamId);
+    final title = canonical != null
+        ? '${canonical.compactTitle}${rec.isPartial ? ' (${rec.slokaRangeLabel})' : ''}'
+        : rec.baseAdhyayamId;
+    return '$title (${rec.slokaCount} slokas) → ${BhagavatamSchedule.dayLabel(rec.toDay)}';
+  }
+
+  Widget _buildAdhyayamTile(List<AdhyayamEntry> visibleEntries, int index) {
+    final entry = visibleEntries[index];
     final reader = _assignedByAdhyayamId[entry.id];
     final allowBulkCheck = _isMahatmyamDay && !_effectiveReadOnly;
+    final rulerSlot = _effectiveRulerSlots[entry.id];
+    final connectTop = rulerSlot != null &&
+        index > 0 &&
+        visibleEntries[index - 1].orderInDay == entry.orderInDay - 1;
+    final connectBottom = rulerSlot != null &&
+        index + 1 < visibleEntries.length &&
+        visibleEntries[index + 1].orderInDay == entry.orderInDay + 1;
+    final showBandFallback = rulerSlot != null &&
+        !connectTop &&
+        !connectBottom &&
+        visibleEntries.length < _daySchedule.totalAdhyayams;
+
     return AdhyayamTile(
       key: ValueKey('adhyayam_tile_${entry.id}'),
       entry: entry,
@@ -1680,14 +2040,20 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
       isReadOnly: _effectiveReadOnly,
       selectable: allowBulkCheck,
       selected: _bulkSelectedIds.contains(entry.id),
+      timelineRuler: rulerSlot,
+      rulerConnectTop: connectTop,
+      rulerConnectBottom: connectBottom,
+      rulerShowBandFallback: showBandFallback,
       onSelectionChanged: allowBulkCheck
           ? (checked) {
               setState(() {
+                final next = Set<String>.from(_bulkSelectedIds);
                 if (checked) {
-                  _bulkSelectedIds.add(entry.id);
+                  next.add(entry.id);
                 } else {
-                  _bulkSelectedIds.remove(entry.id);
+                  next.remove(entry.id);
                 }
+                _bulkSelectedIds = next;
               });
             }
           : null,
@@ -1887,13 +2253,22 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                       SliverToBoxAdapter(child: _buildEmptyFilterMessage())
                     else
                       SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          0,
+                          16,
+                          _daySchedule.carriedOutRecords.isNotEmpty ? 8 : 24,
+                        ),
                         sliver: SliverList(
                           delegate: SliverChildBuilderDelegate(
-                            (context, index) => _buildAdhyayamTile(entries[index]),
+                            (context, index) => _buildAdhyayamTile(entries, index),
                             childCount: entries.length,
                           ),
                         ),
+                      ),
+                    if (_daySchedule.carriedOutRecords.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: _buildCarriedOutSummaryCard(),
                       ),
                   ],
                 ],
@@ -1955,7 +2330,11 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                                         ),
                                         categories: _categories,
                                         unassigned: _unassignedAdhyayams,
-                                        initialSelectedIds: _bulkSelectedIds,
+                                        initialSelectedIds:
+                                            Set<String>.unmodifiable(
+                                          _bulkSelectedIds,
+                                        ),
+                                        savedReaders: _savedReaders,
                                         onSubmit: (name, category, entries) =>
                                             _bulkAssignAdhyayams(
                                           name: name,
@@ -1972,6 +2351,7 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                                           unassigned: _unassignedAdhyayams,
                                           currentDay: _currentDay,
                                           totalDays: widget.book.totalDays,
+                                          savedReaders: _savedReaders,
                                           onSelectedAdhyayamChanged:
                                               _onSuggestedChanged,
                                           onGoToNextDay: _goToNextDay,
@@ -2036,14 +2416,26 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                         else ...[
                           _buildFilterChips(),
                           Expanded(
-                            child: entries.isEmpty
+                            child: entries.isEmpty &&
+                                    _daySchedule.carriedOutRecords.isEmpty
                                 ? _buildEmptyFilterMessage()
                                 : ListView.builder(
                                     padding:
                                         const EdgeInsets.fromLTRB(0, 0, 16, 24),
-                                    itemCount: entries.length,
-                                    itemBuilder: (context, index) =>
-                                        _buildAdhyayamTile(entries[index]),
+                                    itemCount: entries.length +
+                                        (_daySchedule.carriedOutRecords
+                                                .isNotEmpty
+                                            ? 1
+                                            : 0),
+                                    itemBuilder: (context, index) {
+                                      if (index < entries.length) {
+                                        return _buildAdhyayamTile(
+                                          entries,
+                                          index,
+                                        );
+                                      }
+                                      return _buildCarriedOutSummaryCard();
+                                    },
                                   ),
                           ),
                         ],
@@ -2109,45 +2501,75 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                 });
               },
             ),
-          IconButton(
-            key: const Key('export_day_csv_button'),
-            icon: const Icon(Icons.download),
-            onPressed: _exportCurrentDayCsv,
-            tooltip: 'Export $dayLabel CSV',
-          ),
-          if (!_effectiveReadOnly)
-            PopupMenuButton<String>(
-              key: const Key('day_more_menu'),
-              tooltip: 'More Options',
-              onSelected: (value) {
-                switch (value) {
-                  case 'change_sponsor':
-                    _changeDaySponsor();
-                  case 'add_waitlist':
-                    _addToWaitlist();
-                  case 'clear_all':
-                    _clearAllReaders();
-                }
-              },
-              itemBuilder: (context) => [
-                if (_session != null && _hasSponsorOnDay)
-                  const PopupMenuItem<String>(
-                    value: 'change_sponsor',
-                    child: ListTile(
-                      leading: Icon(Icons.star_outline),
-                      title: Text('Change Day Sponsor'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
+          PopupMenuButton<String>(
+            key: const Key('day_more_menu'),
+            tooltip: 'More Options',
+            onSelected: (value) {
+              switch (value) {
+                case 'export_csv':
+                  _exportCurrentDayCsv();
+                case 'change_sponsor':
+                  _changeDaySponsor();
+                case 'carry_forward':
+                  _openCarryForwardDialog();
+                case 'saved_readers':
+                  _openManageSavedReadersDialog();
+                case 'add_waitlist':
+                  _addToWaitlist();
+                case 'clear_all':
+                  _clearAllReaders();
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem<String>(
+                key: const Key('export_day_csv_button'),
+                value: 'export_csv',
+                child: ListTile(
+                  leading: const Icon(Icons.download),
+                  title: Text('Export $dayLabel CSV'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              if (!_effectiveReadOnly && _session != null && _hasSponsorOnDay)
+                const PopupMenuItem<String>(
+                  value: 'change_sponsor',
+                  child: ListTile(
+                    leading: Icon(Icons.star_outline),
+                    title: Text('Change Day Sponsor'),
+                    contentPadding: EdgeInsets.zero,
                   ),
-                if (_session != null)
-                  const PopupMenuItem<String>(
-                    value: 'add_waitlist',
-                    child: ListTile(
-                      leading: Icon(Icons.person_add_alt_1),
-                      title: Text('Add to Waitlist'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
+                ),
+              if (!_effectiveReadOnly &&
+                  _session != null &&
+                  _nextDayNumber != null &&
+                  _daySchedule.adhyayams.isNotEmpty)
+                const PopupMenuItem<String>(
+                  value: 'carry_forward',
+                  child: ListTile(
+                    leading: Icon(Icons.redo_rounded),
+                    title: Text('Carry Forward Unfinished...'),
+                    contentPadding: EdgeInsets.zero,
                   ),
+                ),
+              if (!_effectiveReadOnly && _isCanonicalBook)
+                PopupMenuItem<String>(
+                  value: 'saved_readers',
+                  child: ListTile(
+                    leading: const Icon(Icons.people_outline),
+                    title: Text('Saved Readers (${_savedReaders.length})'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              if (!_effectiveReadOnly && _session != null)
+                const PopupMenuItem<String>(
+                  value: 'add_waitlist',
+                  child: ListTile(
+                    leading: Icon(Icons.person_add_alt_1),
+                    title: Text('Add to Waitlist'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              if (!_effectiveReadOnly)
                 PopupMenuItem<String>(
                   value: 'clear_all',
                   enabled: _allReaders.isNotEmpty,
@@ -2157,8 +2579,8 @@ class _ReaderAssignmentScreenState extends State<ReaderAssignmentScreen> {
                     contentPadding: EdgeInsets.zero,
                   ),
                 ),
-              ],
-            ),
+            ],
+          ),
         ],
       ),
       body: Container(

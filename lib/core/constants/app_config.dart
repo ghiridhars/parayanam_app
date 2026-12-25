@@ -18,10 +18,6 @@ class AppConfig {
     defaultValue: true,
   );
 
-  /// Legacy email/password bypass flag (kept for backward compatibility with
-  /// screens that check whether full email/password logout should be shown).
-  static const bool isDemoMode = true;
-
   /// Optional SHA-256 hex hash of the Organizer Activation Secret, injected at
   /// CI build time via `--dart-define=APP_ACTIVATION_HASH=<sha256-hex>`.
   static const String activationCodeHash = String.fromEnvironment(

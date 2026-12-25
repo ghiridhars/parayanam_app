@@ -11,11 +11,9 @@ import 'package:reader_app/models/user_profile.dart';
 import 'package:reader_app/screens/book_selection_screen.dart';
 import 'package:reader_app/screens/create_session_screen.dart';
 import 'package:reader_app/screens/day_planning_screen.dart';
-import 'package:reader_app/screens/login_screen.dart';
 import 'package:reader_app/screens/pin_lock_screen.dart';
 import 'package:reader_app/screens/profile_screen.dart';
 import 'package:reader_app/screens/reader_assignment_screen.dart';
-import 'package:reader_app/screens/register_screen.dart';
 import 'package:reader_app/screens/sessions_screen.dart';
 import 'package:reader_app/services/data_service.dart';
 import 'package:reader_app/widgets/assign_reader_form.dart';
@@ -298,29 +296,6 @@ void main() {
           tester,
           label: 'ProfileScreen',
           screen: ProfileScreen(userProfile: userProfile, selectedBookId: bhagavatam.id),
-          size: profile.size,
-          platform: profile.platform,
-          textScale: profile.textScale,
-        );
-      });
-
-      testWidgets('LoginScreen has no overflow on ${profile.name}', (tester) async {
-        SharedPreferences.setMockInitialValues({});
-        await verifyScreenLayout(
-          tester,
-          label: 'LoginScreen',
-          screen: const LoginScreen(),
-          size: profile.size,
-          platform: profile.platform,
-          textScale: profile.textScale,
-        );
-      });
-
-      testWidgets('RegisterScreen has no overflow on ${profile.name}', (tester) async {
-        await verifyScreenLayout(
-          tester,
-          label: 'RegisterScreen',
-          screen: const RegisterScreen(),
           size: profile.size,
           platform: profile.platform,
           textScale: profile.textScale,

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reader_app/core/constants/app_constants.dart';
 import 'package:reader_app/models/book.dart';
+import 'package:reader_app/models/carry_forward_record.dart';
 import 'package:reader_app/models/reader.dart';
 import 'package:reader_app/models/reader_category.dart';
 import 'package:reader_app/models/reading_session.dart';
@@ -354,6 +355,67 @@ void main() {
         allWaitlist: waitlist,
       );
       expect(fullCsv.split('\r\n').length, 343); // 1 header + 6 Eve + 335 Days 1–7 + 1 Waitlist
+    });
+
+    test('exports carry-forward whole chapters and partial sloka splits cleanly within 13 columns', () {
+      final service = CsvExportService();
+      final session = makeSession();
+      final cfs = [
+        CarryForwardRecord(
+          id: 's3_ch20__d2_26_53',
+          sourceSlotId: 's3_ch20',
+          baseAdhyayamId: 's3_ch20',
+          fromDay: 1,
+          toDay: 2,
+          startSloka: 26,
+          endSloka: 53,
+          canonicalSlokaCount: 53,
+          createdAt: DateTime(2026, 12, 11, 12, 0),
+        ),
+        CarryForwardRecord(
+          id: 's3_ch22',
+          sourceSlotId: 's3_ch22',
+          baseAdhyayamId: 's3_ch22',
+          fromDay: 1,
+          toDay: 2,
+          startSloka: 1,
+          endSloka: 39,
+          canonicalSlokaCount: 39,
+          createdAt: DateTime(2026, 12, 11, 12, 0),
+        ),
+      ];
+
+      final day1Csv = service.buildDayCsv(
+        book: bhagavatam,
+        session: session,
+        dayNumber: 1,
+        dayReaders: const [],
+        categories: categories,
+        carryForwards: cfs,
+      );
+      final day1Lines = day1Csv.split('\r\n');
+      expect(day1Lines.length, 51); // 1 header + 50 remaining on Day 1
+      expect(day1Csv, contains(',Skandham III,20 (Slokas 1–25),25,D (<30 slokas),'));
+      expect(day1Csv, isNot(contains(',Skandham III,22,')));
+
+      final day2Csv = service.buildDayCsv(
+        book: bhagavatam,
+        session: session,
+        dayNumber: 2,
+        dayReaders: const [],
+        categories: categories,
+        carryForwards: cfs,
+      );
+      final day2Lines = day2Csv.split('\r\n');
+      expect(day2Lines.length, 54); // 1 header + 2 carried in + 51 canonical
+      expect(
+        day2Lines[1],
+        contains(',2,2026-12-12,1,Skandham III,20 (Slokas 26–53) [From Day 1],28,D (<30 slokas),'),
+      );
+      expect(
+        day2Lines[2],
+        contains(',2,2026-12-12,2,Skandham III,22 [From Day 1],39,C (30–39 slokas),'),
+      );
     });
   });
 }

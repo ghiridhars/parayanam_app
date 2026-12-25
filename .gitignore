@@ -47,4 +47,5 @@ app.*.map.json
 # Local reference documents and manual CSV exports
 /SLOKA NUMBER.pdf
 /IMPORTANT SLOKAS LIST.xlsx
+/SLOKAS.docx
 /*.csv
